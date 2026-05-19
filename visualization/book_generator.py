@@ -1,0 +1,258 @@
+"""Book generator - HTML and PDF output."""
+from pathlib import Path
+import shutil
+
+import mistune
+
+from graph.models import KnowledgeGraph
+from config import config
+
+
+def _preprocess_markdown(text: str, chapter_title: str = "") -> str:
+    """Preprocess markdown to handle HTML artifacts from LLM."""
+    import re
+
+    # Replace <br> with proper markdown line break (two spaces + newline)
+    text = text.replace("<br>", "  \n")
+    text = text.replace("<br/>", "  \n")
+    text = text.replace("<br />", "  \n")
+
+    # Convert inline $$...$$ to block $$...$$ format for MathJax display math
+    text = re.sub(r'\$\$([^\n$]+?)\$\$', r'$$\n\1\n$$', text)
+
+    # Strip leading H1 tag if it matches the chapter title (LLM often adds redundant title)
+    if chapter_title:
+        # Remove <h1>chapter_title</h1> or similar from the start
+        escaped = re.escape(chapter_title)
+        text = re.sub(rf'^<h1>\s*{escaped}\s*</h1>\s*', '', text, flags=re.IGNORECASE)
+        text = re.sub(rf'^<h1>\s*{escaped}[^<]*</h1>\s*', '', text, flags=re.IGNORECASE)
+
+    return text
+
+
+class MermaidHTMLRenderer(mistune.HTMLRenderer):
+    """HTML renderer that outputs Mermaid diagrams properly."""
+
+    def block_code(self, code: str, info: str | None = None) -> str:
+        if info == "mermaid" or (info and info.startswith("mermaid")):
+            import re
+            import logging
+            logger = logging.getLogger(__name__)
+
+            # Clean up mermaid code
+            code = code.strip()
+            # Remove multiple consecutive newlines (keep max 1)
+            code = re.sub(r'\n{3,}', '\n\n', code)
+
+            # Log the mermaid block for debugging
+            logger.debug(f"Processing mermaid block, length={len(code)}")
+
+            # Fix edge labels that got split across lines (e.g., -->|label\nmore| -->)
+            def fix_edge_labels(text):
+                lines = text.split('\n')
+                fixed_lines = []
+                i = 0
+                while i < len(lines):
+                    line = lines[i]
+                    # Check if this line ends with | which suggests an edge label continuation
+                    if line.rstrip().endswith('|') and i + 1 < len(lines):
+                        next_line = lines[i + 1].strip()
+                        if next_line and next_line[-1] == '|' and '|' in next_line[:-1]:
+                            line = line.rstrip() + ' ' + next_line[:-1]
+                            logger.debug(f"Fixed split edge label: {line[:50]}...")
+                            i += 1
+                    fixed_lines.append(line)
+                    i += 1
+                return '\n'.join(fixed_lines)
+
+            # Fix newlines inside node labels for flowcharts/sequences
+            def join_label(m):
+                content = m.group(1) + m.group(2)
+                if m.group(2) and m.group(2)[0] in ' \t':
+                    return m.group(0)
+                if m.group(2) and re.match(r'^[\s]*[+\-]', m.group(2)):
+                    return m.group(0)
+                return '[' + content + ']'
+
+            def fix_brackets(m):
+                before, after = m.group(1), m.group(2)
+                if after and after[0] in ' \t':
+                    return m.group(0)
+                if after and re.match(r'^[\s]*[+\-]', after):
+                    return m.group(0)
+                if after and after.lstrip().startswith('('):
+                    stripped = after.lstrip()
+                    if len(stripped) > 1 and (re.search(r'[一-鿿]', stripped) or stripped[1].isalpha()):
+                        pass
+                    else:
+                        return m.group(0)
+                return '[' + before + ' ' + after + ']'
+
+            def fix_braces(m):
+                before, after = m.group(1), m.group(2)
+                if after and (after[0] in ' \t' or re.match(r'^[\s]*(class|void|int|string|public|private|\+|\-)', after, re.I)):
+                    return m.group(0)
+                if after and re.match(r'^[\s]*\(', after):
+                    return m.group(0)
+                return '{' + before + ' ' + after + '}'
+
+            # Apply fixes
+            code = fix_edge_labels(code)
+            code = re.sub(r'\[([^\]]*)\n([^\]]*)\]', fix_brackets, code)
+            code = re.sub(r'\{([^}]*)\n([^}]*)\}', fix_braces, code)
+
+            return f'<div class="mermaid">{code}</div>\n'
+        return super().block_code(code, info)
+
+    def block_math(self, text: str) -> str:
+        # Use MathJax display math format
+        return f'<div class="math">\\[{' '.join(text.split())}\\]</div>\n'
+
+    def inline_math(self, text: str) -> str:
+        # Use MathJax inline math format
+        return f'<span class="math">\\({text}\\)</span>'
+
+
+# Use custom renderer with table and math plugins
+from mistune.plugins.table import table as table_plugin
+from mistune.plugins.math import math as math_plugin
+_markdown = mistune.Markdown(renderer=MermaidHTMLRenderer(), plugins=[table_plugin, math_plugin])
+
+
+def generate_book_html(
+    kg: KnowledgeGraph,
+    outline: list[dict],
+    chapters: dict[str, str],
+    output_dir: Path
+) -> Path:
+    """Generate HTML book from chapters."""
+    book_dir = output_dir / kg.keyword.replace("/", "_") / "book"
+    book_dir.mkdir(parents=True, exist_ok=True)
+
+    # Build chapter list HTML
+    chapter_items = []
+    for i, ch in enumerate(outline):
+        title = ch.get("chapter", f"Chapter {i+1}")
+        section = ch.get("section", "")
+        chapter_items.append(f'<li><a href="#ch{i+1}">{section} {title}</a></li>')
+
+    chapters_html = []
+    for i, ch in enumerate(outline):
+        title = ch.get("chapter", f"Chapter {i+1}")
+        raw_content = chapters.get(title, "内容待生成...")
+        content = _markdown(_preprocess_markdown(raw_content, chapter_title=title))
+        chapters_html.append(f'''
+        <section id="ch{i+1}" class="chapter">
+            <h2>{title}</h2>
+            <div class="chapter-content">{content}</div>
+        </section>
+        ''')
+
+    html = f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{kg.keyword} - 技术书籍</title>
+<style>
+:root {{
+    --bg: #fafafa;
+    --surface: #fff;
+    --text: #1a1a1a;
+    --text-muted: #666;
+    --accent: #2563eb;
+    --border: #e5e5e5;
+}}
+* {{ box-sizing: border-box; margin: 0; padding: 0; }}
+body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+        background: var(--bg); color: var(--text); line-height: 1.8; max-width: 900px; margin: 0 auto; padding: 2rem; }}
+.book-header {{ text-align: center; padding: 3rem 0; border-bottom: 2px solid var(--border); margin-bottom: 2rem; }}
+.book-header h1 {{ font-size: 2.5rem; margin-bottom: 1rem; }}
+.book-header .meta {{ color: var(--text-muted); }}
+.toc {{ background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin-bottom: 2rem; }}
+.toc h2 {{ margin-bottom: 1rem; }}
+.toc ul {{ list-style: none; }}
+.toc li {{ padding: 0.5rem 0; border-bottom: 1px solid var(--border); }}
+.toc a {{ color: var(--accent); text-decoration: none; }}
+.toc a:hover {{ text-decoration: underline; }}
+.chapter {{ background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 2rem; margin-bottom: 2rem; }}
+.chapter h2 {{ font-size: 1.75rem; color: var(--accent); margin-bottom: 1.5rem; padding-bottom: 0.5rem; border-bottom: 1px solid var(--border); }}
+.chapter-content {{ font-size: 1rem; }}
+.chapter-content h3 {{ font-size: 1.25rem; margin: 1.5rem 0 1rem; }}
+.chapter-content p {{ margin-bottom: 1rem; }}
+.chapter-content pre {{ background: #fffbe6; color: #333; padding: 1rem; border-radius: 4px; overflow-x: auto; margin: 1rem 0; border: 1px solid #ffe58f; }}
+.chapter-content code {{ font-family: 'Fira Code', monospace; }}
+.chapter-content table {{ width: 100%; border-collapse: collapse; margin: 1rem 0; }}
+.chapter-content th, .chapter-content td {{ border: 1px solid var(--border); padding: 0.75rem; text-align: left; }}
+.chapter-content th {{ background: var(--bg); font-weight: 600; }}
+.chapter-content tr:nth-child(even) {{ background: #f9f9f9; }}
+.mermaid {{ background: #f8f8f8; padding: 1rem; border-radius: 8px; margin: 1rem 0; }}
+.chapter-content .math {{ display: block; text-align: center; margin: 1rem 0; overflow-x: auto; }}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
+</head>
+<body>
+<div class="book-header">
+    <h1>{kg.keyword}</h1>
+    <p class="meta">技术书籍 | 节点数: {kg.stats()['total_nodes']} | 关系数: {kg.stats()['total_edges']}</p>
+</div>
+
+<div class="toc">
+    <h2>📖 目录</h2>
+    <ul>
+        <li><a href="#intro">前言</a></li>
+        {''.join(chapter_items)}
+        <li><a href="#summary">总结</a></li>
+    </ul>
+</div>
+
+<section id="intro" class="chapter">
+    <h2>前言</h2>
+    <div class="chapter-content">
+        <p>本书围绕 <strong>{kg.keyword}</strong> 这一技术主题，系统性地介绍了相关概念、核心组件、关键技术和应用场景。</p>
+        <p>本书的内容基于知识图谱构建，覆盖了该领域的完整知识体系。</p>
+    </div>
+</section>
+
+{''.join(chapters_html)}
+
+<section id="summary" class="chapter">
+    <h2>总结</h2>
+    <div class="chapter-content">
+        <p>本书介绍了 {kg.keyword} 的完整知识体系，包括基础概念、核心组件、关键技术和应用场景。</p>
+        <p>通过学习本书内容，读者可以建立起对该技术领域的系统性认知。</p>
+    </div>
+</section>
+
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script>mermaid.initialize({{ startOnLoad: true }});</script>
+</body>
+</html>"""
+
+    index_path = book_dir / "index.html"
+    index_path.write_text(html, encoding="utf-8")
+    return book_dir
+
+
+async def generate_book_pdf(html_path: Path, output_dir: Path) -> Path:
+    """Generate PDF from HTML using Playwright."""
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        raise ImportError("playwright not installed. Run: pip install playwright && playwright install chromium")
+
+    pdf_path = html_path.parent / "book.pdf"
+
+    async with async_playwright() as p:
+        browser = await p.chromium.launch()
+        page = await browser.new_page()
+        await page.goto(f"file://{html_path.absolute()}")
+        await page.pdf(
+            path=str(pdf_path),
+            format="A4",
+            print_background=True,
+            margin={"top": "20mm", "bottom": "20mm", "left": "15mm", "right": "15mm"}
+        )
+        await browser.close()
+
+    return pdf_path
