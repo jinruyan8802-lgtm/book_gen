@@ -21,10 +21,13 @@ def render_graph_html(kg: KnowledgeGraph, output_path: Path) -> None:
 
     # Add category subgraphs
     for cat, nodes in categories.items():
+        # Always quote subgraph names - Chinese chars and spaces need quoting in Mermaid
         safe_cat = cat.replace(" ", "_")
-        mermaid_lines.append(f"    subgraph {safe_cat}")
+        mermaid_lines.append(f'    subgraph "{safe_cat}"')
         for node in nodes:
-            mermaid_lines.append(f'        {node.id}["{node.name}"]')
+            # Escape problematic characters in node name
+            safe_name = node.name.replace('"', "'").replace('\\', '\\\\')
+            mermaid_lines.append(f'        {node.id}["{safe_name}"]')
         mermaid_lines.append("    end")
 
     # Add edges
@@ -37,8 +40,10 @@ def render_graph_html(kg: KnowledgeGraph, output_path: Path) -> None:
             RelationshipType.IMPLEMENTS: "-->"
         }.get(edge.rel_type, "---")
 
-        reason = edge.reason.replace('"', "'") if edge.reason else ""
-        mermaid_lines.append(f"    {edge.source} {rel_symbol} |\"{reason}\"| {edge.target}")
+        reason = (edge.reason or "").replace('"', "'").replace('\\', '\\\\').replace('\n', ' ').replace('\r', '')
+        source_id = edge.source.replace('"', "'").replace('\\', '\\\\')
+        target_id = edge.target.replace('"', "'").replace('\\', '\\\\')
+        mermaid_lines.append(f"    {source_id} {rel_symbol} |\"{reason}\"| {target_id}")
 
     mermaid_graph = "\n".join(mermaid_lines)
 
@@ -93,7 +98,7 @@ def render_graph_html(kg: KnowledgeGraph, output_path: Path) -> None:
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>知识图谱: {kg.keyword}</title>
-<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.6/dist/mermaid.min.js"></script>
 <style>
 :root {{
     --bg: #0f172a;

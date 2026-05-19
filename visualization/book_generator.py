@@ -36,16 +36,13 @@ class MermaidHTMLRenderer(mistune.HTMLRenderer):
     def block_code(self, code: str, info: str | None = None) -> str:
         if info == "mermaid" or (info and info.startswith("mermaid")):
             import re
-            import logging
-            logger = logging.getLogger(__name__)
 
             # Clean up mermaid code
             code = code.strip()
             # Remove multiple consecutive newlines (keep max 1)
             code = re.sub(r'\n{3,}', '\n\n', code)
-
-            # Log the mermaid block for debugging
-            logger.debug(f"Processing mermaid block, length={len(code)}")
+            # Strip trailing whitespace from each line
+            code = '\n'.join(line.rstrip() for line in code.split('\n'))
 
             # Fix edge labels that got split across lines (e.g., -->|label\nmore| -->)
             def fix_edge_labels(text):
@@ -100,6 +97,21 @@ class MermaidHTMLRenderer(mistune.HTMLRenderer):
             code = fix_edge_labels(code)
             code = re.sub(r'\[([^\]]*)\n([^\]]*)\]', fix_brackets, code)
             code = re.sub(r'\{([^}]*)\n([^}]*)\}', fix_braces, code)
+
+            # Fix parentheses used as node label containers (e.g., B(中文)) -> B[中文]
+            # Mermaid interprets (text) after a node ID as edge label, not node label
+            code = re.sub(r'(\w)\(([^)]+)\)(?!\s*-->|\s*---|\s*-\.->|\s*<-->|\s*==>)', r'\1[\2]', code)
+
+            # Fix string concatenation in node labels: "text1" + "text2" -> "text1 text2"
+            code = re.sub(r'\[\"([^\"]+)\"\s*\+\s*\"([^\"]+)\"\]', r'["\1 \2"]', code)
+            code = re.sub(r'\[\"([^\"]+)\"\s*\+\s*\'([^\']+)\'\]', r'["\1 \2"]', code)
+
+            # Fix newlines inside node labels (e.g., [(text\nmore)] -> [(text more)])
+            code = re.sub(r'\[(\S[^\]]*)\n([^\]]*)\]', r'[\1 \2]', code)
+            code = re.sub(r'\{(\S[^{}]*)\n([^{}]*)\}', r'{\1 \2}', code)
+
+            # Fix mindmap root node: [(text)] -> ((text)) for mindmap root
+            code = re.sub(r'root\[\(([^)]+)\)\]', r'root((\1))', code)
 
             return f'<div class="mermaid">{code}</div>\n'
         return super().block_code(code, info)
@@ -224,8 +236,11 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     </div>
 </section>
 
-<script src="https://cdn.jsdelivr.net/npm/mermaid@10/dist/mermaid.min.js"></script>
-<script>mermaid.initialize({{ startOnLoad: true }});</script>
+<script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.6/dist/mermaid.min.js"></script>
+<script>
+mermaid.initialize({{ startOnLoad: true, securityLevel: 'loose' }});
+console.log("Mermaid version:", mermaid.version || "10.9.6");
+</script>
 </body>
 </html>"""
 
