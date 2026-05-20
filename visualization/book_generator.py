@@ -1,12 +1,16 @@
 """Book generator - HTML and PDF output."""
 from datetime import datetime
 from pathlib import Path
-import shutil
+import logging
 
-import mistune
+from mistune import Markdown, HTMLRenderer
+from mistune.plugins.table import table as table_plugin
+from mistune.plugins.math import math as math_plugin
 
 from graph.models import KnowledgeGraph
 from config import config
+
+logger = logging.getLogger(__name__)
 
 
 def _preprocess_markdown(text: str, chapter_title: str = "") -> str:
@@ -31,7 +35,7 @@ def _preprocess_markdown(text: str, chapter_title: str = "") -> str:
     return text
 
 
-class MermaidHTMLRenderer(mistune.HTMLRenderer):
+class MermaidHTMLRenderer(HTMLRenderer):
     """HTML renderer that outputs Mermaid diagrams properly."""
 
     def block_code(self, code: str, info: str | None = None) -> str:
@@ -127,9 +131,72 @@ class MermaidHTMLRenderer(mistune.HTMLRenderer):
 
 
 # Use custom renderer with table and math plugins
-from mistune.plugins.table import table as table_plugin
-from mistune.plugins.math import math as math_plugin
-_markdown = mistune.Markdown(renderer=MermaidHTMLRenderer(), plugins=[table_plugin, math_plugin])
+_markdown = Markdown(renderer=MermaidHTMLRenderer(), plugins=[table_plugin, math_plugin])
+
+
+def generate_book_pdf(
+    outline: list[dict],
+    chapters: dict[str, str],
+    output_dir: Path,
+    keyword: str = "book"
+) -> Path:
+    """Generate PDF book from chapters using md2pdf.
+
+    Args:
+        outline: List of chapter outlines with 'chapter' and 'section' keys.
+        chapters: Dict mapping chapter file_stem -> raw markdown content.
+        output_dir: Base output directory.
+        keyword: Keyword for directory naming.
+
+    Returns:
+        Path to the generated PDF file.
+    """
+    from md2pdf.core import md2pdf
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    keyword_slug = keyword.replace("/", "_")
+    keyword_dir = output_dir / keyword_slug
+    keyword_dir.mkdir(parents=True, exist_ok=True)
+
+    # Build full book markdown
+    md_lines = [f"# {keyword}\n\n"]
+    md_lines.append("## 目录\n")
+    for ch in outline:
+        title = ch.get("chapter", "")
+        section = ch.get("section", "")
+        md_lines.append(f"- {section} {title}")
+    md_lines.append("\n---\n\n")
+
+    # Add preface
+    md_lines.append("## 前言\n\n")
+    md_lines.append(f"本书围绕 **{keyword}** 这一技术主题，系统性地介绍了相关概念、核心组件、关键技术和应用场景。\n\n")
+    md_lines.append("本书的内容基于知识图谱构建，覆盖了该领域的完整知识体系。\n\n")
+    md_lines.append("---\n\n")
+
+    # Add chapters
+    for i, ch in enumerate(outline):
+        title = ch.get("chapter", f"Chapter {i+1}")
+        raw_content = chapters.get(title, "内容待生成...")
+        md_lines.append(f"## {title}\n\n")
+        md_lines.append(raw_content)
+        md_lines.append("\n\n---\n\n")
+
+    # Add summary
+    md_lines.append("## 总结\n\n")
+    md_lines.append(f"本书介绍了 {keyword} 的完整知识体系，包括基础概念、核心组件、关键技术和应用场景。\n\n")
+    md_lines.append("通过学习本书内容，读者可以建立起对该技术领域的系统性认知。\n")
+
+    full_md = "".join(md_lines)
+    pdf_path = keyword_dir / f"book_{timestamp}.pdf"
+
+    md2pdf(
+        pdf_path,
+        raw=full_md,
+        base_url=keyword_dir,
+    )
+
+    logger.info(f"PDF generated: {pdf_path}")
+    return pdf_path
 
 
 def generate_book_html(
@@ -250,27 +317,3 @@ console.log("Mermaid version:", mermaid.version || "10.9.6");
     index_path = book_dir / "index.html"
     index_path.write_text(html, encoding="utf-8")
     return book_dir
-
-
-async def generate_book_pdf(html_path: Path, output_dir: Path) -> Path:
-    """Generate PDF from HTML using Playwright."""
-    try:
-        from playwright.async_api import async_playwright
-    except ImportError:
-        raise ImportError("playwright not installed. Run: pip install playwright && playwright install chromium")
-
-    pdf_path = html_path.parent / "book.pdf"
-
-    async with async_playwright() as p:
-        browser = await p.chromium.launch()
-        page = await browser.new_page()
-        await page.goto(f"file://{html_path.absolute()}")
-        await page.pdf(
-            path=str(pdf_path),
-            format="A4",
-            print_background=True,
-            margin={"top": "20mm", "bottom": "20mm", "left": "15mm", "right": "15mm"}
-        )
-        await browser.close()
-
-    return pdf_path

@@ -59,6 +59,7 @@ def main():
     expand_parser.add_argument("keyword", help="技术关键词")
     expand_parser.add_argument("--node", help="指定要深挖的节点ID")
     expand_parser.add_argument("--book", action="store_true", help="展开为书籍")
+    expand_parser.add_argument("--pdf", action="store_true", help="生成PDF格式书籍")
     expand_parser.add_argument("--skip-llm", action="store_true", help="使用现有章节markdown，不调用LLM")
     expand_parser.add_argument("--check-mermaid", action="store_true", help="生成书籍后检查Mermaid语法")
 
@@ -75,7 +76,7 @@ def main():
     elif args.command == "view":
         view_command(agent, args.keyword)
     elif args.command == "expand":
-        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.skip_llm, args.check_mermaid))
+        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.pdf, args.skip_llm, args.check_mermaid))
 
 
 async def build_command(agent: KnowledgeGraphAgent, keyword: str, auto_view: bool):
@@ -125,7 +126,7 @@ def view_command(agent: KnowledgeGraphAgent, keyword: str):
         print(f"  ❌ 错误: {e}")
 
 
-async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, skip_llm: bool, check_mermaid: bool):
+async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_pdf: bool, skip_llm: bool, check_mermaid: bool):
     """Expand the graph."""
     try:
         kg = agent.load(keyword)
@@ -133,7 +134,30 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
         print(f"  ❌ 未找到关键词 '{keyword}' 的图谱。请先运行 'build' 命令。")
         return
 
-    if to_book:
+    if to_pdf:
+        # PDF generation from debug chapters
+        from visualization.regenerate_book import load_chapters_from_debug, generate_outline_from_chapters
+        keyword_dir = Path(config.BOOK_OUTPUT_DIR) / keyword.replace("/", "_")
+        debug_chapters_dir = keyword_dir / "debug_chapters"
+        chapters = load_chapters_from_debug(debug_chapters_dir)
+        if not chapters:
+            print(f"  ❌ 未找到debug_chapters或图谱数据")
+            return
+        outline = generate_outline_from_chapters(chapters)
+        from visualization.book_generator import generate_book_pdf
+        output_dir = Path(config.BOOK_OUTPUT_DIR)
+        pdf_path = generate_book_pdf(outline, chapters, output_dir, keyword)
+        print(f"  ✅ PDF已生成: {pdf_path}")
+
+        # If --book also specified, generate HTML too
+        if to_book:
+            print(f"📚 开始将图谱展开为书籍...")
+            from visualization.regenerate_book import regenerate_book_from_debug
+            book_dir = regenerate_book_from_debug(keyword)
+            if book_dir:
+                print(f"  ✅ 书籍HTML已生成: {book_dir / 'index.html'}")
+
+    elif to_book:
         print(f"📚 开始将图谱展开为书籍...")
         if skip_llm:
             # Use existing debug chapters without LLM
