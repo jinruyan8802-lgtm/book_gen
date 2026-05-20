@@ -59,6 +59,8 @@ def main():
     expand_parser.add_argument("keyword", help="技术关键词")
     expand_parser.add_argument("--node", help="指定要深挖的节点ID")
     expand_parser.add_argument("--book", action="store_true", help="展开为书籍")
+    expand_parser.add_argument("--skip-llm", action="store_true", help="使用现有章节markdown，不调用LLM")
+    expand_parser.add_argument("--check-mermaid", action="store_true", help="生成书籍后检查Mermaid语法")
 
     args = parser.parse_args()
 
@@ -73,7 +75,7 @@ def main():
     elif args.command == "view":
         view_command(agent, args.keyword)
     elif args.command == "expand":
-        asyncio.run(expand_command(agent, args.keyword, args.node, args.book))
+        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.skip_llm, args.check_mermaid))
 
 
 async def build_command(agent: KnowledgeGraphAgent, keyword: str, auto_view: bool):
@@ -123,7 +125,7 @@ def view_command(agent: KnowledgeGraphAgent, keyword: str):
         print(f"  ❌ 错误: {e}")
 
 
-async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool):
+async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, skip_llm: bool, check_mermaid: bool):
     """Expand the graph."""
     try:
         kg = agent.load(keyword)
@@ -133,21 +135,45 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
 
     if to_book:
         print(f"📚 开始将图谱展开为书籍...")
-        result = await agent.expand_all(kg)
-
-        chapters = result.get("chapters", {})
-        outline = result.get("outline", [])
-
-        if chapters:
-            output_dir = Path(config.BOOK_OUTPUT_DIR)
-            book_dir = generate_book_html(kg, outline, chapters, output_dir)
-            print(f"  ✅ 书籍已生成: {book_dir / 'index.html'}")
-            print(f"     已生成 {len(chapters)}/{len(outline)} 章")
+        if skip_llm:
+            # Use existing debug chapters without LLM
+            from visualization.regenerate_book import regenerate_book_from_debug
+            book_dir = regenerate_book_from_debug(keyword)
+            if book_dir:
+                print(f"  ✅ 书籍已生成 (skip-llm模式): {book_dir / 'index.html'}")
+            else:
+                print(f"  ❌ 书籍生成失败: 未找到debug_chapters或图谱数据")
         else:
-            error = result.get('error', '未知错误')
-            print(f"  ❌ 书籍生成失败: {error}")
-            if not outline:
-                print(f"     提示: 大纲生成可能失败了，请检查 LLM 服务是否正常运行")
+            result = await agent.expand_all(kg)
+
+            chapters = result.get("chapters", {})
+            outline = result.get("outline", [])
+
+            if chapters:
+                output_dir = Path(config.BOOK_OUTPUT_DIR)
+                book_dir = generate_book_html(kg, outline, chapters, output_dir)
+                print(f"  ✅ 书籍已生成: {book_dir / 'index.html'}")
+                print(f"     已生成 {len(chapters)}/{len(outline)} 章")
+
+                if check_mermaid:
+                    from visualization.mermaid_checker_cli import MermaidBlock, extract_mermaid_blocks, validate_blocks
+                    index_html = book_dir / "index.html"
+                    print(f"\n🔍 检查 Mermaid 语法...")
+                    blocks = extract_mermaid_blocks(index_html)
+                    results = validate_blocks(blocks)
+                    ok = sum(1 for b in blocks if results.get(f"block-{b.index}", {}).get("ok", False))
+                    err = len(blocks) - ok
+                    print(f"  Mermaid 检查结果: {ok} OK, {err} error(s)")
+                    for b in blocks:
+                        r = results.get(f"block-{b.index}", {})
+                        if not r.get("ok"):
+                            msg = r.get("message", "Unknown")[:100]
+                            print(f"  ❌ Block {b.index}: {msg}")
+            else:
+                error = result.get('error', '未知错误')
+                print(f"  ❌ 书籍生成失败: {error}")
+                if not outline:
+                    print(f"     提示: 大纲生成可能失败了，请检查 LLM 服务是否正常运行")
     else:
         if not node_id:
             print("  ❌ 请指定要深挖的节点 ID (--node)")

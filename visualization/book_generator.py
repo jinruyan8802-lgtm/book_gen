@@ -1,4 +1,5 @@
 """Book generator - HTML and PDF output."""
+from datetime import datetime
 from pathlib import Path
 import shutil
 
@@ -138,7 +139,9 @@ def generate_book_html(
     output_dir: Path
 ) -> Path:
     """Generate HTML book from chapters."""
-    book_dir = output_dir / kg.keyword.replace("/", "_") / "book"
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    keyword_slug = kg.keyword.replace("/", "_")
+    book_dir = output_dir / keyword_slug / f"book_{timestamp}"
     book_dir.mkdir(parents=True, exist_ok=True)
 
     # Build chapter list HTML
@@ -165,7 +168,7 @@ def generate_book_html(
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>{kg.keyword} - 技术书籍</title>
+<title>{kg.keyword} - 技术书籍 {timestamp}</title>
 <style>
 :root {{
     --bg: #fafafa;
@@ -206,7 +209,7 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 <body>
 <div class="book-header">
     <h1>{kg.keyword}</h1>
-    <p class="meta">技术书籍 | 节点数: {kg.stats()['total_nodes']} | 关系数: {kg.stats()['total_edges']}</p>
+    <p class="meta">技术书籍 | 生成时间: {timestamp} | 节点数: {kg.stats()['total_nodes']} | 关系数: {kg.stats()['total_edges']}</p>
 </div>
 
 <div class="toc">
