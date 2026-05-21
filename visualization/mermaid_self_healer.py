@@ -182,10 +182,12 @@ class MermaidSelfHealer:
             output_path.write_text(text, encoding="utf-8")
             return {"total": 0, "healed": 0, "failed": 0}
 
-        # --- First pass: heal all blocks concurrently in a single event loop ---
+        # --- First pass: heal all blocks sequentially in a single event loop ---
         async def heal_all() -> list[tuple[MermaidBlock, str]]:
-            tasks = [self.heal_block(block, max_retries=max_retries) for block in blocks]
-            results = await asyncio.gather(*tasks)
+            results = []
+            for block in blocks:
+                result = await self.heal_block(block, max_retries=max_retries)
+                results.append(result)
             return list(zip(blocks, results))
 
         block_results = asyncio.run(heal_all())
