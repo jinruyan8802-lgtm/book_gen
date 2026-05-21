@@ -4,7 +4,6 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## TODO:
 1. 每章只有一个小节。需求弄清楚是图谱大纲生成问题，还是结构组织问题
-2. 要求生成html目录结构：output/<topic>/<topic>_<timestamp>.html，但目前结构还是: output/<topic>_<timestamp>_xxx/index.html。错误示范：output/强化学习/强化学习_20260521_104824。希望示范：output/kubernetes/kubernetes_20260520_234929.html
 3. Missing信息，例子：output/kubernetes/kubernetes_20260520_234929.html
 ```
 I notice you've asked me to write section 7.1 of Chapter 7 about "Spring Cloud on K8s Practice," but there are some important pieces of information missing:
@@ -21,7 +20,7 @@ Expected depth and length of each subsection?
 Any particular code examples or use cases?
 ```
 请看是生成book部分的问题，还是第一步build图谱的问题。
-4. 继续fix问题：Syntax error in text mermaid version 10.9.6。目前一次fix之后还是有漏网之鱼。之前每次修复都是需要改进代码正则匹配，请看是否能用LLM+agent自动去纠正，最终生成一个正确的html可以显示的图，而不是每次碰到问题需要修改python代码的正则表达式
+
 
 ## Project Overview
 

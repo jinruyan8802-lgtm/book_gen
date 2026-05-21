@@ -1,12 +1,10 @@
 """Write chapters node."""
 import asyncio
 import logging
-from pathlib import Path
 from typing import Any
 
 from llm.client import LocalLLM
 from graph.models import KnowledgeGraph
-from graph.networkx_helpers import find_descendants
 from pipeline.state import ExpansionState
 
 logger = logging.getLogger(__name__)
@@ -68,17 +66,12 @@ async def node_write_chapters(state: ExpansionState, llm: LocalLLM) -> dict[str,
         return {"chapters": {}}
 
     kg = state.graph
-    debug_dir = Path("output") / kg.keyword.replace("/", "_") / "debug_chapters"
-    debug_dir.mkdir(parents=True, exist_ok=True)
 
     # Write chapters sequentially to avoid LLM overload
     chapters = {}
-    for i, chapter in enumerate(state.outline):
+    for chapter in state.outline:
         try:
             title, content = await _write_single_chapter(chapter, kg, llm)
-            # Save raw LLM output for debugging
-            debug_file = debug_dir / f"chapter_{i+1}_{title[:20].replace('/', '_')}.md"
-            debug_file.write_text(content, encoding="utf-8")
             logger.info(f"章节生成成功: {title}")
             chapters[title] = content
         except Exception as e:
