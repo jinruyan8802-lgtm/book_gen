@@ -11,13 +11,6 @@ import uuid
 from pathlib import Path
 from typing import NamedTuple
 
-try:
-    from playwright.sync_api import sync_playwright
-except ImportError:
-    raise ImportError(
-        "playwright not installed. Run: pip install playwright && playwright install chromium"
-    )
-
 from llm.client import LocalLLM
 
 
