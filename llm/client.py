@@ -50,7 +50,7 @@ class LocalLLM:
         text = await self.complete(prompt, system, **kwargs)
         import json
         try:
-            # Try to extract JSON from markdown code blocks
+            # Strip first, then extract JSON from markdown code blocks
             text = text.strip()
             if text.startswith("```json"):
                 text = text[7:]
@@ -58,6 +58,7 @@ class LocalLLM:
                 text = text[3:]
             if text.endswith("```"):
                 text = text[:-3]
-            return json.loads(text.strip())
+            text = text.strip()
+            return json.loads(text)
         except json.JSONDecodeError as e:
             raise LLMAnalysisError(f"Failed to parse JSON: {e}\nResponse: {text[:500]}") from e

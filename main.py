@@ -54,6 +54,11 @@ def main():
     view_parser = subparsers.add_parser("view", help="查看现有知识图谱")
     view_parser.add_argument("keyword", help="技术关键词")
 
+    # check command
+    check_parser = subparsers.add_parser("check", help="检查并修复HTML中的Mermaid语法")
+    check_parser.add_argument("html", type=Path, help="HTML文件路径")
+    check_parser.add_argument("--fix", action="store_true", help="修复Mermaid语法并生成新文件(输出: <原文件>_fixed.html)")
+
     # expand command
     expand_parser = subparsers.add_parser("expand", help="扩展知识图谱")
     expand_parser.add_argument("keyword", help="技术关键词")
@@ -62,6 +67,7 @@ def main():
     expand_parser.add_argument("--pdf", action="store_true", help="生成PDF格式书籍")
     expand_parser.add_argument("--skip-llm", action="store_true", help="使用现有章节markdown，不调用LLM")
     expand_parser.add_argument("--check-mermaid", action="store_true", help="生成书籍后检查Mermaid语法")
+    expand_parser.add_argument("--fix-mermaid", action="store_true", help="生成书籍后检查并修复Mermaid语法，生成新HTML")
 
     args = parser.parse_args()
 
@@ -75,8 +81,10 @@ def main():
         asyncio.run(build_command(agent, args.keyword, args.view))
     elif args.command == "view":
         view_command(agent, args.keyword)
+    elif args.command == "check":
+        check_command(args.html, args.fix)
     elif args.command == "expand":
-        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.pdf, args.skip_llm, args.check_mermaid))
+        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.pdf, args.skip_llm, args.check_mermaid, args.fix_mermaid))
 
 
 async def build_command(agent: KnowledgeGraphAgent, keyword: str, auto_view: bool):
@@ -126,7 +134,39 @@ def view_command(agent: KnowledgeGraphAgent, keyword: str):
         print(f"  ❌ 错误: {e}")
 
 
-async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_pdf: bool, skip_llm: bool, check_mermaid: bool):
+def check_command(html_path: Path, do_fix: bool):
+    """Check (and optionally fix) Mermaid syntax in an HTML file."""
+    from visualization.mermaid_checker_cli import (
+        extract_mermaid_blocks, validate_blocks, fix_html
+    )
+
+    if not html_path.exists():
+        print(f"  ❌ 文件不存在: {html_path}")
+        return
+
+    print(f"🔍 检查 Mermaid 语法: {html_path}")
+    blocks = extract_mermaid_blocks(html_path)
+    if not blocks:
+        print("  未找到 Mermaid 块")
+        return
+
+    print(f"  找到 {len(blocks)} 个 Mermaid 块")
+    results = validate_blocks(blocks)
+    ok = sum(1 for b in blocks if results.get(f"block-{b.index}", {}).get("ok", False))
+    err = len(blocks) - ok
+    print(f"  检查结果: {ok} OK, {err} error(s)")
+
+    for b in blocks:
+        r = results.get(f"block-{b.index}", {})
+        if not r.get("ok"):
+            print(f"  ❌ Block {b.index}: {r.get('message', 'Unknown')[:100]}")
+
+    if do_fix:
+        fixed_path = fix_html(html_path)
+        print(f"  ✅ 已生成修复后的文件: {fixed_path}")
+
+
+async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_pdf: bool, skip_llm: bool, check_mermaid: bool, fix_mermaid: bool):
     """Expand the graph."""
     try:
         kg = agent.load(keyword)
@@ -193,6 +233,13 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
                         if not r.get("ok"):
                             msg = r.get("message", "Unknown")[:100]
                             print(f"  ❌ Block {b.index}: {msg}")
+
+                if fix_mermaid:
+                    from visualization.mermaid_checker_cli import fix_html
+                    index_html = book_dir / "index.html"
+                    print(f"\n🔧 修复 Mermaid 语法...")
+                    fixed_path = fix_html(index_html)
+                    print(f"  ✅ 已生成修复后的文件: {fixed_path}")
             else:
                 error = result.get('error', '未知错误')
                 print(f"  ❌ 书籍生成失败: {error}")

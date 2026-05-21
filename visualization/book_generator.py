@@ -116,7 +116,9 @@ class MermaidHTMLRenderer(HTMLRenderer):
             code = re.sub(r'\{(\S[^{}]*)\n([^{}]*)\}', r'{\1 \2}', code)
 
             # Fix mindmap root node: [(text)] -> ((text)) for mindmap root
+            # Handle both ]) and )] orderings
             code = re.sub(r'root\[\(([^)]+)\)\]', r'root((\1))', code)
+            code = re.sub(r'root\[\(([^)]+)\]\)', r'root((\1))', code)
 
             return f'<div class="mermaid">{code}</div>\n'
         return super().block_code(code, info)

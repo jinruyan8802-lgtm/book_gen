@@ -12,19 +12,41 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 cd /home/jinru/workon/book_gen
 source venv/bin/activate
 
-# Build knowledge graph (outputs to output/{keyword}/graph_viewer.html)
+# --- Build / View ---
 python main.py build "分布式系统"
-python main.py build "分布式系统" --view   # Build + auto-open in browser
+python main.py build "分布式系统" --view      # Build + auto-open in browser
+python main.py view "分布式系统"              # Re-render HTML from saved graph
 
-# View/re-render existing graph HTML
-python main.py view "分布式系统"
+# --- Expand ---
+python main.py expand "分布式系统" --book                    # Full LLM pipeline -> HTML book
+python main.py expand "分布式系统" --book --check-mermaid    # + validate Mermaid syntax
+python main.py expand "分布式系统" --book --fix-mermaid     # + check and write fixed HTML (新文件)
+python main.py expand "分布式系统" --book --skip-llm         # Regenerate HTML from debug_chapters (no LLM)
+python main.py expand "分布式系统" --pdf                     # Generate PDF from debug_chapters
+python main.py expand "分布式系统" --node node_002           # Deep-dive one node
 
-# Expand all topics into a book (output to output/{keyword}/book/index.html)
-python main.py expand "分布式系统" --book
+# --- Mermaid check / fix ---
+python main.py check output/分布式系统/book/index.html                 # Validate Mermaid syntax
+python main.py check output/分布式系统/book/index.html --fix           # Validate + write fixed HTML (不会修改原文件)
 
-# Deep-dive one node (runs expand_one pipeline for a specific node)
-python main.py expand "分布式系统" --node node_002
+# --- Mermaid syntax checker (standalone) ---
+python -m visualization.mermaid_checker_cli output/分布式系统/book/index.html
+
+# --- Tests ---
+pytest                                 # Run all tests
+pytest tests/test_mermaid_fixer.py     # Run single test file
+pytest -v                              # Verbose output
 ```
+
+## Environment Variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `LLM_BASE_URL` | `http://127.0.0.1:1234/v1` | OpenAI-compatible endpoint |
+| `LLM_API_KEY` | `not-needed` | API key (often unused for local endpoints) |
+| `LLM_MODEL` | `local-model` | Model identifier |
+
+Set in shell or `.env` file before running.
 
 ## Architecture
 
@@ -57,7 +79,7 @@ python main.py expand "分布式系统" --node node_002
 
 ### LLM Client (llm/client.py)
 
-`LocalLLM` wraps `AsyncOpenAI` with OpenAI-compatible endpoint. Reads `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` from env (defaults: `http://127.0.0.1:1234/v1`, `not-needed`, `local-model`). Prompts are Chinese.
+`LocalLLM` wraps `AsyncOpenAI` with OpenAI-compatible endpoint. Reads `LLM_BASE_URL`, `LLM_API_KEY`, `LLM_MODEL` from env. Prompts are Chinese.
 
 ### Storage (graph/storage.py)
 
@@ -66,7 +88,46 @@ JSON-only persistence at `output/{keyword}/graph.json` via `GraphStore`. No data
 ### Visualization
 
 - `html_renderer.py`: Generates `graph_viewer.html` with Mermaid.js mind-map + interactive sidebar (clickable nodes, category stats, history timeline)
-- `book_generator.py`: Generates `book/index.html` with TOC and chapter content
+- `book_generator.py`: Generates `book/index.html` with TOC and chapter content. Uses `mistune` (Markdown → HTML) with a custom `MermaidHTMLRenderer` that delegates Mermaid cleanup to `MermaidFixer.fix()`
+- `mermaid_checker_cli.py`: Headless Playwright + Mermaid 10.9.6 validator for syntax-checking generated HTML
+
+### Mermaid Fixer (visualization/mermaid_fixer.py)
+
+`MermaidFixer` cleans LLM-generated Mermaid syntax. **Critical ordering**: `_fix_mindmap_root()` must run BEFORE `_fix_parentheses_as_labels()`. If reversed, root nodes like `root[(text)]` get corrupted because the parentheses fixer converts them to `root[text]` before the mindmap fixer can convert to `root((text))`.
+
+Fixes applied:
+1. Normalize consecutive newlines (max 2)
+2. Strip trailing whitespace per line
+3. `_fix_mindmap_root()`: `root[(text)]` → `root((text))`
+4. `_fix_edge_label_splits()`: `|-->|label\nmore| -->` → joined edge labels
+5. `_fix_newlines_in_brackets()`: `[a\nb]` → `[a b]`
+6. `_fix_parentheses_as_labels()`: `B(中文)` → `B[中文]` (when `()` used as node labels)
+7. `_fix_string_concat()`: `["a" + "b"]` → `["a b"]`
+
+### Book Regeneration Flow (visualization/regenerate_book.py)
+
+When `--skip-llm` is used, the pipeline bypasses LLM calls and reads existing chapter markdown from `output/{keyword}/debug_chapters/chapter_*.md`.
+
+- `load_chapters_from_debug()`: Groups by extracted chapter number, selects largest file per chapter, skips known placeholder/error titles
+- `_extract_chapter_num()`: Handles mixed Chinese/Arabic numerals (e.g. 第十二12章 → 12)
+- `generate_outline_from_chapters()`: Builds outline JSON sorted by chapter number
+- `generate_book_html()`: Renders final HTML via `MermaidHTMLRenderer`
+
+## Output Structure
+
+```
+output/
+  {keyword}/
+    graph.json              # Serialized KnowledgeGraph
+    graph_viewer.html       # Interactive graph viewer
+    debug_chapters/         # Raw chapter markdown from LLM pipeline
+      chapter_001_前言.md
+      chapter_002_第一章xxx.md
+      ...
+    book/                   # Generated HTML book
+      index.html
+    book_*.pdf              # Generated PDF (when --pdf)
+```
 
 ## Dependencies
 
@@ -76,7 +137,9 @@ JSON-only persistence at `output/{keyword}/graph.json` via `GraphStore`. No data
 | Search | `ddgs` (DuckDuckGo, sync → async wrapped) |
 | Graph operations | `networkx` |
 | Pipeline | `langgraph` (StateGraph) |
+| Book rendering | `mistune` (Markdown → HTML) |
 | Book PDF | `playwright` (CDP print-to-PDF) |
+| Mermaid validation | `playwright` + Mermaid 10.9.6 CDN |
 | Persistence | JSON only (no DB) |
 
 ## Key Patterns
@@ -84,3 +147,4 @@ JSON-only persistence at `output/{keyword}/graph.json` via `GraphStore`. No data
 - **LLM response parsing**: Use `normalize_category()` and `normalize_relationship()` instead of direct enum constructors — LLM outputs often contain aliases
 - **Async concurrency**: `search_batch()` and `write_chapters()` use `asyncio.gather` for parallel execution
 - **Pipeline nodes**: Each node is a standalone async function returning a dict, imported and wired in `agent.py`
+- **Mermaid rendering**: `MermaidHTMLRenderer.block_code()` calls `MermaidFixer.fix()` for every `mermaid` code block before emitting HTML

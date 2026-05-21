@@ -116,6 +116,55 @@ window.__mermaidReady = true;
     return results
 
 
+def fix_html(html_path: Path, output_path: Path | None = None) -> Path:
+    """Fix Mermaid syntax in HTML file and write a new file.
+
+    Uses MermaidFixer to clean all <div class="mermaid"> blocks.
+    The original file is not modified.
+    """
+    from visualization.mermaid_fixer import MermaidFixer
+
+    fixer = MermaidFixer()
+    text = html_path.read_text(encoding="utf-8")
+
+    def replace_block(m: re.Match) -> str:
+        raw = m.group(1)
+        # Decode HTML entities
+        content = (
+            raw
+            .replace("&lt;", "<")
+            .replace("&gt;", ">")
+            .replace("&amp;", "&")
+            .replace("&quot;", '"')
+            .replace("&#39;", "'")
+            .strip()
+        )
+        fixed = fixer.fix(content)
+        # Re-encode HTML entities
+        fixed = (
+            fixed
+            .replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace('"', "&quot;")
+            .replace("'", "&#39;")
+        )
+        return f'<div class="mermaid">{fixed}</div>'
+
+    fixed_text = re.sub(
+        r'<div\s+class="mermaid"[^>]*>(.*?)</div>',
+        replace_block,
+        text,
+        flags=re.DOTALL,
+    )
+
+    if output_path is None:
+        output_path = html_path.with_name(html_path.stem + "_fixed" + html_path.suffix)
+
+    output_path.write_text(fixed_text, encoding="utf-8")
+    return output_path
+
+
 def format_report(html_path: Path, blocks: list[MermaidBlock], results: dict) -> str:
     """Format validation results as markdown."""
     lines = [

@@ -41,6 +41,12 @@ class MermaidFixer:
         # Fix string concatenation in node labels: ["a" + "b"] -> ["a b"]
         code = self._fix_string_concat(code)
 
+        # Fix style node IDs with Chinese characters
+        code = self._fix_style_node_ids(code)
+
+        # Fix pie chart with 3-part syntax
+        code = self._fix_pie_three_parts(code)
+
         return code
 
     def _fix_edge_label_splits(self, code: str) -> str:
@@ -118,6 +124,45 @@ class MermaidFixer:
         code = re.sub(r'\["([^"]+)"\s*\+\s*\'([^\']+)\'\]', r'["\1 \2"]', code)
         return code
 
+    def _fix_style_node_ids(self, code: str) -> str:
+        """Remove Chinese characters from node IDs in style statements.
+
+        Mermaid style syntax is 'style <nodeId> fill:...'.
+        Chinese in node ID causes parse errors. Strip Chinese chars.
+        Skip if stripping leaves empty or single-char ID.
+        """
+        lines = code.split('\n')
+        result = []
+        for line in lines:
+            m = re.search(r'(style\s+.+?\bfill:[^:]+:[^:]+)', line)
+            if m:
+                style_part = m.group(1)
+                # style_part looks like 'style NodeID fill:color:stroke'
+                # Find 'style ' and ' fill:' positions
+                style_kw_end = style_part.index('style ') + 6
+                fill_start = style_part.index(' fill:')
+                node_id = style_part[style_kw_end:fill_start]
+                clean = re.sub(r'[一-鿿]+', '', node_id).strip()
+                if len(clean) >= 2:
+                    result.append('style ' + clean + ' fill:' + style_part[fill_start + 6:])
+                # else: skip (don't append line)
+            else:
+                result.append(line)
+        return '\n'.join(result)
+
+    def _fix_pie_three_parts(self, code: str) -> str:
+        """Fix pie chart with 3-part lines: "label" : value : description.
+
+        Mermaid pie syntax only supports "label" : value pairs.
+        Merge description into label: "label (description)" : value.
+        """
+        def fix_line(m):
+            label = m.group(1)
+            value = m.group(2)
+            desc = m.group(3).strip()
+            return f'"{label} ({desc})" : {value}'
+        return re.sub(r'"([^"]+)"\s*:\s*(\d+)\s*:\s*([^\n]+)', fix_line, code)
+
     def _fix_mindmap_root(self, code: str) -> str:
         """Fix root[(text)] -> root((text)) for mindmap root nodes.
 
@@ -126,7 +171,10 @@ class MermaidFixer:
         # First, fix newlines inside root((text\nmore)) -> root((text more))
         code = re.sub(r'root\(\(([^)]*)\s*\n\s*([^)]*)\)\)', r'root((\1 \2))', code)
         # Then fix the standard root[(text)] -> root((text)) pattern
-        return re.sub(r'root\[\(([^)]+)\)\]', r'root((\1))', code)
+        # Handle both ]) and )] orderings - try )] first (more specific)
+        code = re.sub(r'root\[\(([^)]+)\)\]', r'root((\1))', code)
+        code = re.sub(r'root\[\(([^)]+)\]\)', r'root((\1))', code)
+        return code
 
     def validate(self, code: str) -> tuple[bool, str | None]:
         """Validate fixed Mermaid code using mermaid.parse if available."""
