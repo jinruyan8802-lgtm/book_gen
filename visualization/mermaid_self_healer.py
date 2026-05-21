@@ -69,8 +69,8 @@ def fix_html_special_chars(text: str) -> str:
     )
 
 
-def _validate_single_block(block: MermaidBlock, timeout: int = 30000) -> tuple[bool, str | None]:
-    """Use headless Playwright with Mermaid 10.9.6 to validate one block."""
+async def _validate_single_block_async(block: MermaidBlock, timeout: int = 30000) -> tuple[bool, str | None]:
+    """Use headless Playwright with Mermaid 10.9.6 to validate one block (async version)."""
     blocks_json = json.dumps({block.html_id: block.raw_mermaid}, ensure_ascii=False)
     html_content = f"""<!DOCTYPE html>
 <html>
@@ -88,17 +88,18 @@ window.__mermaidReady = true;
 </body>
 </html>"""
 
+    from playwright.async_api import async_playwright
     browser = None
     try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch()
-            page = browser.new_page()
+        async with async_playwright() as p:
+            browser = await p.chromium.launch()
+            page = await browser.new_page()
 
             console_errors = []
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-            page.set_content(html_content, timeout=timeout)
-            page.wait_for_function("window.__mermaidReady === true && window.__mermaidBlocks !== undefined", timeout=timeout)
+            await page.set_content(html_content, timeout=timeout)
+            await page.wait_for_function("window.__mermaidReady === true && window.__mermaidBlocks !== undefined", timeout=timeout)
 
             parse_script = f"""
             Promise.all(Object.entries(window.__mermaidBlocks).map(([id, code]) =>
@@ -108,13 +109,13 @@ window.__mermaidReady = true;
             ))
             """
             try:
-                raw_results = page.evaluate(parse_script)
+                raw_results = await page.evaluate(parse_script)
                 result = raw_results[0] if raw_results else {"ok": False, "message": "no result"}
             except Exception as e:
                 result = {"ok": False, "message": str(e)}
     finally:
         if browser:
-            browser.close()
+            await browser.close()
 
     if not result.get("ok"):
         error_msg = result.get("message", "Unknown error")
@@ -153,7 +154,7 @@ class MermaidSelfHealer:
 
     async def heal_block(self, block: MermaidBlock, max_retries: int = 2) -> str:
         """Validate block; if error, loop up to max_retries with LLM fixes. Return fixed mermaid or raw on failure."""
-        ok, error_message = _validate_single_block(block)
+        ok, error_message = await _validate_single_block_async(block)
         if ok:
             return block.raw_mermaid
 
@@ -164,7 +165,7 @@ class MermaidSelfHealer:
                 continue
             # Validate the fix
             temp_block = MermaidBlock(block.index, block.html_id, fixed, block.line)
-            ok, error_message = _validate_single_block(temp_block)
+            ok, error_message = await _validate_single_block_async(temp_block)
             if ok:
                 return fixed
             current = fixed
