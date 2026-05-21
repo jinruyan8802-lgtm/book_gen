@@ -7,15 +7,16 @@ then falls back to LocalLLM for syntax correction when validation fails.
 import asyncio
 import json
 import re
-import sys
+import uuid
 from pathlib import Path
 from typing import NamedTuple
 
 try:
     from playwright.sync_api import sync_playwright
 except ImportError:
-    print("Error: playwright not installed. Run: pip install playwright && playwright install chromium")
-    sys.exit(1)
+    raise ImportError(
+        "playwright not installed. Run: pip install playwright && playwright install chromium"
+    )
 
 from llm.client import LocalLLM
 
@@ -50,7 +51,7 @@ def extract_mermaid_blocks_from_html(html_path: Path) -> list[MermaidBlock]:
         )
         blocks.append(MermaidBlock(
             index=i + 1,
-            html_id=f"mermaid-block-{i + 1}",
+            html_id=f"mermaid-{uuid.uuid4().hex[:8]}",
             raw_mermaid=content,
             line=m.start(),
         ))
@@ -177,6 +178,33 @@ class MermaidSelfHealer:
         text = html_path.read_text(encoding="utf-8")
         blocks = extract_mermaid_blocks_from_html(html_path)
 
+        if not blocks:
+            output_path.write_text(text, encoding="utf-8")
+            return {"total": 0, "healed": 0, "failed": 0}
+
+        # --- First pass: heal all blocks concurrently in a single event loop ---
+        async def heal_all() -> list[tuple[MermaidBlock, str]]:
+            tasks = [self.heal_block(block, max_retries=max_retries) for block in blocks]
+            results = await asyncio.gather(*tasks)
+            return list(zip(blocks, results))
+
+        block_results = asyncio.run(heal_all())
+
+        # --- Build replacement map ---
+        # Map from (decoded raw_mermaid) -> fixed_mermaid for rapid lookup during substitution
+        replacement_map: dict[str, str] = {}
+        healed_count = 0
+        failed_count = 0
+
+        for block, fixed_mermaid in block_results:
+            replacement_map[block.raw_mermaid] = fixed_mermaid
+            if fixed_mermaid != block.raw_mermaid:
+                healed_count += 1
+            else:
+                # heal_block returned the raw content unchanged -> validation failed entirely
+                failed_count += 1
+
+        # --- Second pass: synchronous string replacement using collected results ---
         def process_block(m: re.Match) -> str:
             raw = m.group(1)
             content = (
@@ -187,27 +215,18 @@ class MermaidSelfHealer:
                 .replace("&#39;", "'")
                 .strip()
             )
-            # Find the corresponding block
-            block = None
-            for b in blocks:
-                if b.raw_mermaid == content:
-                    block = b
-                    break
-            if block is None:
-                # Fallback: re-encode and return original
+            fixed_mermaid = replacement_map.get(content)
+            if fixed_mermaid is None:
+                # Shouldn't happen, but guard against unknown blocks
                 return f'<div class="mermaid">{fix_html_special_chars(content)}</div>'
 
-            fixed_mermaid = asyncio.run(self.heal_block(block, max_retries=max_retries))
-
-            # Check if we healed
-            healed = fixed_mermaid != block.raw_mermaid
-
-            # Determine output tag
-            # If healed or valid, use mermaid div; if fallback (all retries failed), use pre
-            if healed or _validate_single_block(block)[0]:
-                return f'<div class="mermaid">{fix_html_special_chars(fixed_mermaid)}</div>'
-            else:
-                return f'<pre class="mermaid-fallback">{fix_html_special_chars(fixed_mermaid)}</pre>'
+            # healed: write as mermaid div; fallback: write as pre block
+            tag_class = (
+                'mermaid'
+                if fixed_mermaid != content
+                else 'mermaid-fallback'
+            )
+            return f'<div class="{tag_class}">{fix_html_special_chars(fixed_mermaid)}</div>'
 
         fixed_text = re.sub(
             r'<div\s+class="mermaid"[^>]*>(.*?)</div>',
@@ -217,14 +236,5 @@ class MermaidSelfHealer:
         )
 
         output_path.write_text(fixed_text, encoding="utf-8")
-
-        healed_count = 0
-        failed_count = 0
-        for b in blocks:
-            fixed = asyncio.run(self.heal_block(b, max_retries=max_retries))
-            if fixed != b.raw_mermaid:
-                healed_count += 1
-            elif not _validate_single_block(b)[0]:
-                failed_count += 1
 
         return {"total": len(blocks), "healed": healed_count, "failed": failed_count}
