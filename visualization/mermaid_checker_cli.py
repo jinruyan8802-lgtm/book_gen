@@ -5,8 +5,8 @@ Extracts mermaid blocks from an HTML file and validates each with real mermaid.j
 in a headless browser. Outputs a markdown report alongside the HTML.
 
 Usage:
-    python -m visualization.mermaid_checker_cli output/分布式系统/book_20260520_143052/index.html
-    python -m visualization.mermaid_checker_cli output/分布式系统/book_20260520_143052/index.html --output report.md
+    python -m visualization.mermaid_checker_cli output/分布式系统/分布式系统_20260520_234929.html
+    python -m visualization.mermaid_checker_cli output/分布式系统/分布式系统_20260520_234929.html --output report.md
 """
 import argparse
 import json

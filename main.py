@@ -198,18 +198,18 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
         if to_book:
             print(f"📚 开始将图谱展开为书籍...")
             from visualization.regenerate_book import regenerate_book_from_debug
-            book_dir = regenerate_book_from_debug(keyword)
-            if book_dir:
-                print(f"  ✅ 书籍HTML已生成: {book_dir / 'index.html'}")
+            book_html_path = regenerate_book_from_debug(keyword)
+            if book_html_path:
+                print(f"  ✅ 书籍HTML已生成: {book_html_path}")
 
     elif to_book:
         print(f"📚 开始将图谱展开为书籍...")
         if skip_llm:
             # Use existing debug chapters without LLM
             from visualization.regenerate_book import regenerate_book_from_debug
-            book_dir = regenerate_book_from_debug(keyword)
-            if book_dir:
-                print(f"  ✅ 书籍已生成 (skip-llm模式): {book_dir / 'index.html'}")
+            book_html_path = regenerate_book_from_debug(keyword)
+            if book_html_path:
+                print(f"  ✅ 书籍已生成 (skip-llm模式): {book_html_path}")
             else:
                 print(f"  ❌ 书籍生成失败: 未找到debug_chapters或图谱数据")
         else:
@@ -220,15 +220,14 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
 
             if chapters:
                 output_dir = Path(config.BOOK_OUTPUT_DIR)
-                book_dir = generate_book_html(kg, outline, chapters, output_dir)
-                print(f"  ✅ 书籍已生成: {book_dir / 'index.html'}")
+                book_html_path = generate_book_html(kg, outline, chapters, output_dir)
+                print(f"  ✅ 书籍已生成: {book_html_path}")
                 print(f"     已生成 {len(chapters)}/{len(outline)} 章")
 
                 if check_mermaid:
                     from visualization.mermaid_checker_cli import MermaidBlock, extract_mermaid_blocks, validate_blocks
-                    index_html = book_dir / "index.html"
                     print(f"\n🔍 检查 Mermaid 语法...")
-                    blocks = extract_mermaid_blocks(index_html)
+                    blocks = extract_mermaid_blocks(book_html_path)
                     results = validate_blocks(blocks)
                     ok = sum(1 for b in blocks if results.get(f"block-{b.index}", {}).get("ok", False))
                     err = len(blocks) - ok
@@ -241,11 +240,10 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
 
                 if fix_mermaid:
                     from visualization.mermaid_self_healer import MermaidSelfHealer
-                    index_html = book_dir / "index.html"
                     print(f"\n🔧 修复 Mermaid 语法 (self-healing with LLM)...")
                     healee = MermaidSelfHealer()
-                    fixed_path = book_dir / "index_fixed.html"
-                    summary = healee.heal_html(index_html, fixed_path, max_retries=2)
+                    fixed_path = book_html_path.parent / f"{book_html_path.stem}_fixed.html"
+                    summary = healee.heal_html(book_html_path, fixed_path, max_retries=2)
                     print(f"  ✅ 已生成修复后的文件: {fixed_path}")
                     print(f"     修复结果: {summary['healed']} 已修复, {summary['failed']} 回退到原文")
             else:

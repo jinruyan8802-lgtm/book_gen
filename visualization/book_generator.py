@@ -256,7 +256,7 @@ def generate_book_html(
     """Generate HTML book from chapters."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     keyword_slug = kg.keyword.replace("/", "_").replace(" ", "_")
-    book_dir = output_dir / keyword_slug / f"{keyword_slug}_{timestamp}"
+    book_dir = output_dir / keyword_slug
     book_dir.mkdir(parents=True, exist_ok=True)
 
     # Build chapter list HTML
@@ -362,6 +362,6 @@ console.log("Mermaid version:", mermaid.version || "10.9.6");
 </body>
 </html>"""
 
-    index_path = book_dir / "index.html"
-    index_path.write_text(html, encoding="utf-8")
-    return book_dir
+    book_html_path = book_dir / f"{keyword_slug}_{timestamp}.html"
+    book_html_path.write_text(html, encoding="utf-8")
+    return book_html_path
