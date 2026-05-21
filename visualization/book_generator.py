@@ -142,7 +142,7 @@ def generate_book_pdf(
     output_dir: Path,
     keyword: str = "book"
 ) -> Path:
-    """Generate PDF book from chapters using md2pdf.
+    """Generate PDF book from chapters using md2pdf with Mermaid support.
 
     Args:
         outline: List of chapter outlines with 'chapter' and 'section' keys.
@@ -153,7 +153,7 @@ def generate_book_pdf(
     Returns:
         Path to the generated PDF file.
     """
-    from md2pdf.core import md2pdf
+    from md2pdf.converter import convert_markdown_to_pdf
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     keyword_slug = keyword.replace("/", "_").replace(" ", "_")
@@ -192,10 +192,17 @@ def generate_book_pdf(
     keyword_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = keyword_dir / f"{keyword_slug}_{timestamp}.pdf"
 
-    md2pdf(
-        pdf_path,
-        raw=full_md,
-        base_url=keyword_dir,
+    convert_markdown_to_pdf(
+        markdown_text=full_md,
+        output_path=str(pdf_path),
+        title=keyword,
+        enable_mermaid=True,
+        page_numbers=True,
+        page_size='a4',
+        orientation='portrait',
+        mermaid_scale=2,
+        mermaid_theme='default',
+        emoji_strategy='auto'
     )
 
     logger.info(f"PDF generated: {pdf_path}")
