@@ -175,7 +175,7 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
         return
 
     if to_pdf:
-        # PDF generation from debug chapters
+        # PDF generation from debug chapters (sync, needs thread pool)
         from visualization.regenerate_book import load_chapters_from_debug, generate_outline_from_chapters
         keyword_dir = Path(config.BOOK_OUTPUT_DIR) / keyword.replace("/", "_")
         debug_chapters_dir = keyword_dir / "debug_chapters"
@@ -186,7 +186,12 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
         outline = generate_outline_from_chapters(chapters)
         from visualization.book_generator import generate_book_pdf
         output_dir = Path(config.BOOK_OUTPUT_DIR)
-        pdf_path = generate_book_pdf(outline, chapters, output_dir, keyword)
+
+        # Run sync PDF generation in thread pool to avoid asyncio loop conflict
+        loop = asyncio.get_event_loop()
+        pdf_path = await loop.run_in_executor(
+            None, generate_book_pdf, outline, chapters, output_dir, keyword
+        )
         print(f"  ✅ PDF已生成: {pdf_path}")
 
         # If --book also specified, generate HTML too
