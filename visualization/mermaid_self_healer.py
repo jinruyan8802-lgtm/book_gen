@@ -88,34 +88,33 @@ window.__mermaidReady = true;
 </body>
 </html>"""
 
-    with sync_playwright() as p:
-        browser = p.chromium.launch()
-        page = browser.new_page()
+    browser = None
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch()
+            page = browser.new_page()
 
-        console_errors = []
-        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+            console_errors = []
+            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-        try:
             page.set_content(html_content, timeout=timeout)
             page.wait_for_function("window.__mermaidReady === true && window.__mermaidBlocks !== undefined", timeout=timeout)
-        except Exception as e:
+
+            parse_script = f"""
+            Promise.all(Object.entries(window.__mermaidBlocks).map(([id, code]) =>
+                window.mermaid.parse(code)
+                    .then(() => ({{ id, ok: true }}))
+                    .catch(e => ({{ id, ok: false, message: e.message || String(e) }}))
+            ))
+            """
+            try:
+                raw_results = page.evaluate(parse_script)
+                result = raw_results[0] if raw_results else {"ok": False, "message": "no result"}
+            except Exception as e:
+                result = {"ok": False, "message": str(e)}
+    finally:
+        if browser:
             browser.close()
-            return False, f"Failed to initialize mermaid: {e}"
-
-        parse_script = f"""
-        Promise.all(Object.entries(window.__mermaidBlocks).map(([id, code]) =>
-            window.mermaid.parse(code)
-                .then(() => ({{ id, ok: true }}))
-                .catch(e => ({{ id, ok: false, message: e.message || String(e) }}))
-        ))
-        """
-        try:
-            raw_results = page.evaluate(parse_script)
-            result = raw_results[0] if raw_results else {"ok": False, "message": "no result"}
-        except Exception as e:
-            result = {"ok": False, "message": str(e)}
-
-        browser.close()
 
     if not result.get("ok"):
         error_msg = result.get("message", "Unknown error")
@@ -193,13 +192,13 @@ class MermaidSelfHealer:
         block_results = asyncio.run(heal_all())
 
         # --- Build replacement map ---
-        # Map from (decoded raw_mermaid) -> fixed_mermaid for rapid lookup during substitution
-        replacement_map: dict[str, str] = {}
+        # Map from html_id -> (raw_mermaid, fixed_mermaid) to handle duplicate content
+        replacement_map: dict[str, tuple[str, str]] = {}
         healed_count = 0
         failed_count = 0
 
         for block, fixed_mermaid in block_results:
-            replacement_map[block.raw_mermaid] = fixed_mermaid
+            replacement_map[block.html_id] = (block.raw_mermaid, fixed_mermaid)
             if fixed_mermaid != block.raw_mermaid:
                 healed_count += 1
             else:
@@ -217,18 +216,25 @@ class MermaidSelfHealer:
                 .replace("&#39;", "'")
                 .strip()
             )
-            fixed_mermaid = replacement_map.get(content)
-            if fixed_mermaid is None:
+            # Find matching block by decoded content (html_id lookup happens via the block list)
+            matched_entry = None
+            for block, (raw_mermaid, fixed_mermaid) in replacement_map.items():
+                if raw_mermaid == content:
+                    matched_entry = (raw_mermaid, fixed_mermaid)
+                    break
+            if matched_entry is None:
                 # Shouldn't happen, but guard against unknown blocks
                 return f'<div class="mermaid">{fix_html_special_chars(content)}</div>'
 
-            # healed: write as mermaid div; fallback: write as pre block
-            tag_class = (
-                'mermaid'
-                if fixed_mermaid != content
-                else 'mermaid-fallback'
-            )
-            return f'<div class="{tag_class}">{fix_html_special_chars(fixed_mermaid)}</div>'
+            raw_mermaid, fixed_mermaid = matched_entry
+            if fixed_mermaid != content:
+                # Healed successfully - use div.mermaid with HTML-escaped fixed content
+                encoded = fix_html_special_chars(fixed_mermaid)
+                return f'<div class="mermaid">{encoded}</div>'
+            else:
+                # Fallback (all retries failed) - use pre.mermaid-fallback with HTML-escaped raw
+                encoded = fix_html_special_chars(fixed_mermaid)
+                return f'<pre class="mermaid-fallback">{encoded}</pre>'
 
         fixed_text = re.sub(
             r'<div\s+class="mermaid"[^>]*>(.*?)</div>',
