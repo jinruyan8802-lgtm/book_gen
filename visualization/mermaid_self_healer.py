@@ -224,7 +224,8 @@ class MermaidSelfHealer:
                     break
             if matched_entry is None:
                 # Shouldn't happen, but guard against unknown blocks
-                return f'<div class="mermaid">{fix_html_special_chars(content)}</div>'
+                encoded = fix_html_special_chars(content)
+                return f'<pre class="mermaid-fallback">{encoded}</pre>'
 
             raw_mermaid, fixed_mermaid = matched_entry
             if fixed_mermaid != content:
@@ -233,7 +234,7 @@ class MermaidSelfHealer:
                 return f'<div class="mermaid">{encoded}</div>'
             else:
                 # Fallback (all retries failed) - use pre.mermaid-fallback with HTML-escaped raw
-                encoded = fix_html_special_chars(fixed_mermaid)
+                encoded = fix_html_special_chars(content)
                 return f'<pre class="mermaid-fallback">{encoded}</pre>'
 
         fixed_text = re.sub(
