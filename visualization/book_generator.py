@@ -206,6 +206,43 @@ def generate_book_pdf(
         emoji_strategy='auto'
     )
 
+    # Add PDF outline (bookmarks) using pypdf
+    try:
+        from pypdf import PdfReader, PdfWriter
+        import re
+
+        reader = PdfReader(pdf_path)
+        writer = PdfWriter()
+        for page in reader.pages:
+            writer.add_page(page)
+
+        # Extract headings from markdown to build outline
+        headings = []
+        for match in re.finditer(r'^(#{1,2})\s+(.+)$', full_md, re.MULTILINE):
+            level = len(match.group(1))
+            text = match.group(2).strip()[:50]
+            if text and text not in ['目录', '前言', '总结']:
+                headings.append((level, text))
+
+        # Build outline tree
+        if headings:
+            outline_root = writer.add_outline_item("目录", page_number=0)
+            prev_items = {1: outline_root}
+
+            for level, text in headings:
+                if level == 1:
+                    item = writer.add_outline_item(text, page_number=0, parent=outline_root)
+                    prev_items[1] = item
+                elif level == 2:
+                    parent = prev_items.get(1, outline_root)
+                    item = writer.add_outline_item(text, page_number=0, parent=parent)
+                    prev_items[2] = item
+
+        with open(pdf_path, 'wb') as f:
+            writer.write(f)
+    except Exception as e:
+        logger.warning(f"Failed to add PDF outline: {e}")
+
     logger.info(f"PDF generated: {pdf_path}")
     return pdf_path
 

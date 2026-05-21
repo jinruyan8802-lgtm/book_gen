@@ -3,7 +3,7 @@
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## TODO:
-1. 每章只有一个小节
+1. 每章只有一个小节。需求弄清楚是图谱大纲生成问题，还是结构组织问题
 2. 要求生成html目录结构：output/<topic>/<topic>_<timestamp>.html，但目前结构还是: output/<topic>_<timestamp>_xxx/index.html。错误示范：output/强化学习/强化学习_20260521_104824。希望示范：output/kubernetes/kubernetes_20260520_234929.html
 3. Missing信息，例子：output/kubernetes/kubernetes_20260520_234929.html
 ```
