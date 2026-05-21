@@ -156,7 +156,7 @@ def generate_book_pdf(
     from md2pdf.core import md2pdf
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    keyword_slug = keyword.replace("/", "_")
+    keyword_slug = keyword.replace("/", "_").replace(" ", "_")
     keyword_dir = output_dir / keyword_slug
     keyword_dir.mkdir(parents=True, exist_ok=True)
 
@@ -189,7 +189,8 @@ def generate_book_pdf(
     md_lines.append("通过学习本书内容，读者可以建立起对该技术领域的系统性认知。\n")
 
     full_md = "".join(md_lines)
-    pdf_path = keyword_dir / f"book_{timestamp}.pdf"
+    keyword_dir.mkdir(parents=True, exist_ok=True)
+    pdf_path = keyword_dir / f"{keyword_slug}_{timestamp}.pdf"
 
     md2pdf(
         pdf_path,
@@ -209,8 +210,8 @@ def generate_book_html(
 ) -> Path:
     """Generate HTML book from chapters."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    keyword_slug = kg.keyword.replace("/", "_")
-    book_dir = output_dir / keyword_slug / f"book_{timestamp}"
+    keyword_slug = kg.keyword.replace("/", "_").replace(" ", "_")
+    book_dir = output_dir / keyword_slug / f"{keyword_slug}_{timestamp}"
     book_dir.mkdir(parents=True, exist_ok=True)
 
     # Build chapter list HTML
