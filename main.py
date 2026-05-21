@@ -240,11 +240,14 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
                             print(f"  ❌ Block {b.index}: {msg}")
 
                 if fix_mermaid:
-                    from visualization.mermaid_checker_cli import fix_html
+                    from visualization.mermaid_self_healer import MermaidSelfHealer
                     index_html = book_dir / "index.html"
-                    print(f"\n🔧 修复 Mermaid 语法...")
-                    fixed_path = fix_html(index_html)
+                    print(f"\n🔧 修复 Mermaid 语法 (self-healing with LLM)...")
+                    healee = MermaidSelfHealer()
+                    fixed_path = book_dir / "index_fixed.html"
+                    summary = healee.heal_html(index_html, fixed_path, max_retries=2)
                     print(f"  ✅ 已生成修复后的文件: {fixed_path}")
+                    print(f"     修复结果: {summary['healed']} 已修复, {summary['failed']} 回退到原文")
             else:
                 error = result.get('error', '未知错误')
                 print(f"  ❌ 书籍生成失败: {error}")
