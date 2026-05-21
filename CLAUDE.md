@@ -2,6 +2,27 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## TODO:
+1. 每章只有一个小节
+2. 要求生成html目录结构：output/<topic>/<topic>_<timestamp>.html，但目前结构还是: output/<topic>_<timestamp>_xxx/index.html。错误示范：output/强化学习/强化学习_20260521_104824。希望示范：output/kubernetes/kubernetes_20260520_234929.html
+3. Missing信息，例子：output/kubernetes/kubernetes_20260520_234929.html
+```
+I notice you've asked me to write section 7.1 of Chapter 7 about "Spring Cloud on K8s Practice," but there are some important pieces of information missing:
+
+Missing Information Needed:
+Chapter Outline for Section 7.1: You mentioned a chapter outline in your instructions, but the specific structure/sections for 7.1 is not provided.
+
+Knowledge Graph Data: The actual knowledge graph content that should inform the writing is not included.
+
+Content Scope: While I have the overview (configuration center, service discovery, circuit breaker/degradation), I need to know:
+
+What specific technologies/tools to focus on?
+Expected depth and length of each subsection?
+Any particular code examples or use cases?
+```
+请看是生成book部分的问题，还是第一步build图谱的问题。
+4. 继续fix问题：Syntax error in text mermaid version 10.9.6。目前一次fix之后还是有漏网之鱼。之前每次修复都是需要改进代码正则匹配，请看是否能用LLM+agent自动去纠正，最终生成一个正确的html可以显示的图，而不是每次碰到问题需要修改python代码的正则表达式
+
 ## Project Overview
 
 `book_gen` builds interactive knowledge graphs from technical keywords. Given a topic like "分布式系统", it discovers related concepts, extracts relationships via LLM, and produces an interactive HTML graph viewer. From the graph, you can expand into a full technical book or drill into a specific sub-direction.

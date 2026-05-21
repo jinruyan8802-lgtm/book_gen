@@ -200,6 +200,7 @@ def generate_book_pdf(
         page_numbers=True,
         page_size='a4',
         orientation='portrait',
+        font_name=str(Path.home() / '.local/share/fonts/wqy-microhei.ttf'),
         mermaid_scale=2,
         mermaid_theme='default',
         emoji_strategy='auto'
