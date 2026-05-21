@@ -45,7 +45,7 @@ For each mermaid block found in `book/index.html`:
 2. **Validate** — render each block in headless Playwright (Mermaid 10.9.6 CDN), capture any syntax errors
 3. **Fix** — if error detected, send broken mermaid + error message to LLM with English fix prompt. LLM returns corrected mermaid text (no markdown fences, no explanation)
 4. **Retry** — re-validate corrected block (max 2 retries per block)
-5. **Fallback** — if all retries exhausted, replace broken mermaid block with `<pre>` containing the raw mermaid text (escaped for HTML display), so content remains readable even if diagram doesn't render
+5. **Fallback** — if all retries exhausted, escape HTML special characters (`&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;`, `"` → `&quot;`) in the raw mermaid text and wrap in `<pre class="mermaid-fallback">` so content remains readable even if diagram doesn't render
 6. **Assemble** — write all blocks (fixed or fallback) back into the HTML
 
 Sequential processing — one block at a time — for predictable performance, easier debugging, and lower rate-limit risk.
@@ -67,7 +67,7 @@ The LLM outputs: ONLY the corrected mermaid code block — no markdown fences, n
 
 ## Error Handling
 
-- **Block-level failures**: Replace broken mermaid block with `<pre>` containing raw mermaid text. Never abort the whole book.
+- **Block-level failures**: Replace broken mermaid block with `<pre class="mermaid-fallback">` containing HTML-escaped raw mermaid text. Never abort the whole book.
 - **File-level failures**: Log error and raise meaningful exception.
 - **Playwright failures**: Log and skip validation on remaining blocks; do not stop the entire process.
 
@@ -79,7 +79,7 @@ The LLM outputs: ONLY the corrected mermaid code block — no markdown fences, n
 
 ## Fallback Behavior
 
-If a block fails all retries, the raw mermaid text is preserved in a `<pre>` tag so readers can still see the diagram source. No error box shown. Content remains accessible.
+If a block fails all retries, the raw mermaid text is HTML-escaped and preserved in a `<pre class="mermaid-fallback">` tag so readers can still see the diagram source. No error box shown. Content remains accessible.
 
 ## Environment Variables
 
