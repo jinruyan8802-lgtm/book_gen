@@ -57,7 +57,6 @@ def main():
     # check command
     check_parser = subparsers.add_parser("check", help="检查并修复HTML中的Mermaid语法")
     check_parser.add_argument("html", type=Path, help="HTML文件路径")
-    check_parser.add_argument("--fix", action="store_true", help="修复Mermaid语法并生成新文件(输出: <原文件>_fixed.html)")
 
     # expand command
     expand_parser = subparsers.add_parser("expand", help="扩展知识图谱")
@@ -65,9 +64,6 @@ def main():
     expand_parser.add_argument("--node", help="指定要深挖的节点ID")
     expand_parser.add_argument("--book", action="store_true", help="展开为书籍")
     expand_parser.add_argument("--pdf", action="store_true", help="生成PDF格式书籍")
-    expand_parser.add_argument("--skip-llm", action="store_true", help="使用现有章节markdown，不调用LLM")
-    expand_parser.add_argument("--check-mermaid", action="store_true", help="生成书籍后检查Mermaid语法")
-    expand_parser.add_argument("--fix-mermaid", action="store_true", help="生成书籍后检查并修复Mermaid语法，生成新HTML")
 
     args = parser.parse_args()
 
@@ -82,9 +78,9 @@ def main():
     elif args.command == "view":
         view_command(agent, args.keyword)
     elif args.command == "check":
-        check_command(args.html, args.fix)
+        check_command(args.html)
     elif args.command == "expand":
-        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.pdf, args.skip_llm, args.check_mermaid, args.fix_mermaid))
+        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.pdf))
 
 
 async def build_command(agent: KnowledgeGraphAgent, keyword: str, auto_view: bool):
@@ -134,39 +130,22 @@ def view_command(agent: KnowledgeGraphAgent, keyword: str):
         print(f"  ❌ 错误: {e}")
 
 
-def check_command(html_path: Path, do_fix: bool):
-    """Check (and optionally fix) Mermaid syntax in an HTML file."""
-    from visualization.mermaid_checker_cli import (
-        extract_mermaid_blocks, validate_blocks, fix_html
-    )
+def check_command(html_path: Path):
+    """Check and fix Mermaid syntax in HTML file (overwrites original)."""
+    from visualization.mermaid_self_healer import MermaidSelfHealer
 
     if not html_path.exists():
         print(f"  ❌ 文件不存在: {html_path}")
         return
 
-    print(f"🔍 检查 Mermaid 语法: {html_path}")
-    blocks = extract_mermaid_blocks(html_path)
-    if not blocks:
-        print("  未找到 Mermaid 块")
-        return
-
-    print(f"  找到 {len(blocks)} 个 Mermaid 块")
-    results = validate_blocks(blocks)
-    ok = sum(1 for b in blocks if results.get(f"block-{b.index}", {}).get("ok", False))
-    err = len(blocks) - ok
-    print(f"  检查结果: {ok} OK, {err} error(s)")
-
-    for b in blocks:
-        r = results.get(f"block-{b.index}", {})
-        if not r.get("ok"):
-            print(f"  ❌ Block {b.index}: {r.get('message', 'Unknown')[:100]}")
-
-    if do_fix:
-        fixed_path = fix_html(html_path)
-        print(f"  ✅ 已生成修复后的文件: {fixed_path}")
+    print(f"🔍 检查并修复 Mermaid 语法: {html_path}")
+    healer = MermaidSelfHealer()
+    result = healer.heal_html(html_path, inplace=True)
+    print(f"  ✅ 处理完成：{result['healed']} 已修复，{result['failed']} 回退到原文")
+    print(f"  📄 文件已更新: {html_path}")
 
 
-async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_pdf: bool, skip_llm: bool, check_mermaid: bool, fix_mermaid: bool):
+async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_pdf: bool):
     """Expand the graph."""
     try:
         kg = agent.load(keyword)
@@ -204,53 +183,21 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
 
     elif to_book:
         print(f"📚 开始将图谱展开为书籍...")
-        if skip_llm:
-            # Use existing debug chapters without LLM
-            from visualization.regenerate_book import regenerate_book_from_debug
-            book_html_path = regenerate_book_from_debug(keyword)
-            if book_html_path:
-                print(f"  ✅ 书籍已生成 (skip-llm模式): {book_html_path}")
-            else:
-                print(f"  ❌ 书籍生成失败: 未找到debug_chapters或图谱数据")
+        result = await agent.expand_all(kg)
+
+        chapters = result.get("chapters", {})
+        outline = result.get("outline", [])
+
+        if chapters:
+            output_dir = Path(config.BOOK_OUTPUT_DIR)
+            book_html_path = generate_book_html(kg, outline, chapters, output_dir)
+            print(f"  ✅ 书籍已生成: {book_html_path}")
+            print(f"     已生成 {len(chapters)}/{len(outline)} 章")
         else:
-            result = await agent.expand_all(kg)
-
-            chapters = result.get("chapters", {})
-            outline = result.get("outline", [])
-
-            if chapters:
-                output_dir = Path(config.BOOK_OUTPUT_DIR)
-                book_html_path = generate_book_html(kg, outline, chapters, output_dir)
-                print(f"  ✅ 书籍已生成: {book_html_path}")
-                print(f"     已生成 {len(chapters)}/{len(outline)} 章")
-
-                if check_mermaid:
-                    from visualization.mermaid_checker_cli import MermaidBlock, extract_mermaid_blocks, validate_blocks
-                    print(f"\n🔍 检查 Mermaid 语法...")
-                    blocks = extract_mermaid_blocks(book_html_path)
-                    results = validate_blocks(blocks)
-                    ok = sum(1 for b in blocks if results.get(f"block-{b.index}", {}).get("ok", False))
-                    err = len(blocks) - ok
-                    print(f"  Mermaid 检查结果: {ok} OK, {err} error(s)")
-                    for b in blocks:
-                        r = results.get(f"block-{b.index}", {})
-                        if not r.get("ok"):
-                            msg = r.get("message", "Unknown")[:100]
-                            print(f"  ❌ Block {b.index}: {msg}")
-
-                if fix_mermaid:
-                    from visualization.mermaid_self_healer import MermaidSelfHealer
-                    print(f"\n🔧 修复 Mermaid 语法 (self-healing with LLM)...")
-                    healee = MermaidSelfHealer()
-                    fixed_path = book_html_path.parent / f"{book_html_path.stem}_fixed.html"
-                    summary = healee.heal_html(book_html_path, fixed_path, max_retries=2)
-                    print(f"  ✅ 已生成修复后的文件: {fixed_path}")
-                    print(f"     修复结果: {summary['healed']} 已修复, {summary['failed']} 回退到原文")
-            else:
-                error = result.get('error', '未知错误')
-                print(f"  ❌ 书籍生成失败: {error}")
-                if not outline:
-                    print(f"     提示: 大纲生成可能失败了，请检查 LLM 服务是否正常运行")
+            error = result.get('error', '未知错误')
+            print(f"  ❌ 书籍生成失败: {error}")
+            if not outline:
+                print(f"     提示: 大纲生成可能失败了，请检查 LLM 服务是否正常运行")
     else:
         if not node_id:
             print("  ❌ 请指定要深挖的节点 ID (--node)")

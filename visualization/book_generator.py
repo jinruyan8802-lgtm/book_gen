@@ -40,86 +40,7 @@ class MermaidHTMLRenderer(HTMLRenderer):
 
     def block_code(self, code: str, info: str | None = None) -> str:
         if info == "mermaid" or (info and info.startswith("mermaid")):
-            import re
-
-            # Clean up mermaid code
             code = code.strip()
-            # Remove multiple consecutive newlines (keep max 1)
-            code = re.sub(r'\n{3,}', '\n\n', code)
-            # Strip trailing whitespace from each line
-            code = '\n'.join(line.rstrip() for line in code.split('\n'))
-
-            # Fix edge labels that got split across lines (e.g., -->|label\nmore| -->)
-            def fix_edge_labels(text):
-                lines = text.split('\n')
-                fixed_lines = []
-                i = 0
-                while i < len(lines):
-                    line = lines[i]
-                    # Check if this line ends with | which suggests an edge label continuation
-                    if line.rstrip().endswith('|') and i + 1 < len(lines):
-                        next_line = lines[i + 1].strip()
-                        if next_line and next_line[-1] == '|' and '|' in next_line[:-1]:
-                            line = line.rstrip() + ' ' + next_line[:-1]
-                            logger.debug(f"Fixed split edge label: {line[:50]}...")
-                            i += 1
-                    fixed_lines.append(line)
-                    i += 1
-                return '\n'.join(fixed_lines)
-
-            # Fix newlines inside node labels for flowcharts/sequences
-            def join_label(m):
-                content = m.group(1) + m.group(2)
-                if m.group(2) and m.group(2)[0] in ' \t':
-                    return m.group(0)
-                if m.group(2) and re.match(r'^[\s]*[+\-]', m.group(2)):
-                    return m.group(0)
-                return '[' + content + ']'
-
-            def fix_brackets(m):
-                before, after = m.group(1), m.group(2)
-                if after and after[0] in ' \t':
-                    return m.group(0)
-                if after and re.match(r'^[\s]*[+\-]', after):
-                    return m.group(0)
-                if after and after.lstrip().startswith('('):
-                    stripped = after.lstrip()
-                    if len(stripped) > 1 and (re.search(r'[一-鿿]', stripped) or stripped[1].isalpha()):
-                        pass
-                    else:
-                        return m.group(0)
-                return '[' + before + ' ' + after + ']'
-
-            def fix_braces(m):
-                before, after = m.group(1), m.group(2)
-                if after and (after[0] in ' \t' or re.match(r'^[\s]*(class|void|int|string|public|private|\+|\-)', after, re.I)):
-                    return m.group(0)
-                if after and re.match(r'^[\s]*\(', after):
-                    return m.group(0)
-                return '{' + before + ' ' + after + '}'
-
-            # Apply fixes
-            code = fix_edge_labels(code)
-            code = re.sub(r'\[([^\]]*)\n([^\]]*)\]', fix_brackets, code)
-            code = re.sub(r'\{([^}]*)\n([^}]*)\}', fix_braces, code)
-
-            # Fix parentheses used as node label containers (e.g., B(中文)) -> B[中文]
-            # Mermaid interprets (text) after a node ID as edge label, not node label
-            code = re.sub(r'(\w)\(([^)]+)\)(?!\s*-->|\s*---|\s*-\.->|\s*<-->|\s*==>)', r'\1[\2]', code)
-
-            # Fix string concatenation in node labels: "text1" + "text2" -> "text1 text2"
-            code = re.sub(r'\[\"([^\"]+)\"\s*\+\s*\"([^\"]+)\"\]', r'["\1 \2"]', code)
-            code = re.sub(r'\[\"([^\"]+)\"\s*\+\s*\'([^\']+)\'\]', r'["\1 \2"]', code)
-
-            # Fix newlines inside node labels (e.g., [(text\nmore)] -> [(text more)])
-            code = re.sub(r'\[(\S[^\]]*)\n([^\]]*)\]', r'[\1 \2]', code)
-            code = re.sub(r'\{(\S[^{}]*)\n([^{}]*)\}', r'{\1 \2}', code)
-
-            # Fix mindmap root node: [(text)] -> ((text)) for mindmap root
-            # Handle both ]) and )] orderings
-            code = re.sub(r'root\[\(([^)]+)\)\]', r'root((\1))', code)
-            code = re.sub(r'root\[\(([^)]+)\]\)', r'root((\1))', code)
-
             return f'<div class="mermaid">{code}</div>\n'
         return super().block_code(code, info)
 
@@ -364,4 +285,11 @@ console.log("Mermaid version:", mermaid.version || "10.9.6");
 
     book_html_path = book_dir / f"{keyword_slug}_{timestamp}.html"
     book_html_path.write_text(html, encoding="utf-8")
+
+    # 调用 self-healer 验证和修复 Mermaid
+    from visualization.mermaid_self_healer import MermaidSelfHealer
+    print(f"\n 验证并修复 Mermaid 语法...")
+    healer = MermaidSelfHealer()
+    result = healer.heal_html(book_html_path, inplace=True)
+
     return book_html_path

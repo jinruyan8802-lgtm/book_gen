@@ -67,8 +67,7 @@ def load_chapters_from_debug(chapters_dir: Path) -> Dict[str, str]:
     # Placeholder/error titles to skip
     skip_titles = {
         '需要澄清的问题', '关于此请求的说明', '关于章节内容的说明',
-        '重要说明：缺少必要输入材料', 'chapter_10_第九章：微服务通信模式',
-        'chapter_4_第三章：数据分片与存储', 'chapter_8_第四章：共识算法与容错机制',
+        '重要说明：缺少必要输入材料',
     }
 
     # First pass: collect all valid chapters keyed by chapter_num
