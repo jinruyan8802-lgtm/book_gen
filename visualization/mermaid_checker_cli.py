@@ -21,46 +21,18 @@ except ImportError:
     sys.exit(1)
 
 
-MERMAID_CDN = (
-    "https://cdn.jsdelivr.net/npm/mermaid@10.9.6/dist/mermaid.esm.min.mjs"
+from visualization.renderers.mermaid_shared import (
+    MERMAID_CDN,
+    MermaidBlock,
+    decode_mermaid_from_html,
+    encode_mermaid_for_html,
+    extract_mermaid_blocks_from_html,
 )
-
-
-class MermaidBlock:
-    def __init__(self, index: int, html_id: str, content: str, line: int):
-        self.index = index
-        self.html_id = html_id
-        self.content = content
-        self.line = line
-
-
-def extract_mermaid_blocks(html_path: Path) -> list[MermaidBlock]:
-    """Extract all mermaid blocks from an HTML file."""
-    text = html_path.read_text(encoding="utf-8")
-    blocks = []
-    # Match <div class="mermaid">...</div> — content may contain entities
-    for i, m in enumerate(re.finditer(r'<div\s+class="mermaid"[^>]*>(.*?)</div>', text, re.DOTALL)):
-        raw = m.group(1)
-        # Unescape HTML entities
-        content = (raw
-            .replace('&lt;', '<')
-            .replace('&gt;', '>')
-            .replace('&amp;', '&')
-            .replace('&quot;', '"')
-            .replace('&#39;', "'")
-            .strip())
-        blocks.append(MermaidBlock(
-            index=i + 1,
-            html_id=f"mermaid-block-{i + 1}",
-            content=content,
-            line=m.start()
-        ))
-    return blocks
 
 
 def validate_blocks(blocks: list[MermaidBlock], timeout: int = 30000) -> dict:
     """Validate mermaid blocks in a headless browser using mermaid 10.9.6."""
-    blocks_json = json.dumps({f"block-{b.index}": b.content for b in blocks}, ensure_ascii=False)
+    blocks_json = json.dumps({f"block-{b.index}": b.raw_mermaid for b in blocks}, ensure_ascii=False)
     html_content = f"""<!DOCTYPE html>
 <html>
 <head><meta charset="utf-8"></head>
@@ -129,27 +101,9 @@ def fix_html(html_path: Path, output_path: Path | None = None) -> Path:
 
     def replace_block(m: re.Match) -> str:
         raw = m.group(1)
-        # Decode HTML entities
-        content = (
-            raw
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&")
-            .replace("&quot;", '"')
-            .replace("&#39;", "'")
-            .strip()
-        )
+        content = decode_mermaid_from_html(raw.strip())
         fixed = fixer.fix(content)
-        # Re-encode HTML entities
-        fixed = (
-            fixed
-            .replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace('"', "&quot;")
-            .replace("'", "&#39;")
-        )
-        return f'<div class="mermaid">{fixed}</div>'
+        return f'<div class="mermaid">{encode_mermaid_for_html(fixed)}</div>'
 
     fixed_text = re.sub(
         r'<div\s+class="mermaid"[^>]*>(.*?)</div>',
@@ -201,11 +155,11 @@ def format_report(html_path: Path, blocks: list[MermaidBlock], results: dict) ->
         lines.append(f"### Block {b.index} {status}")
         lines.append(f"- Line ~{b.line}")
         if r.get("ok"):
-            lines.append(f"```mermaid\n{b.content[:200]}...\n```" if len(b.content) > 200 else f"```mermaid\n{b.content}\n```")
+            lines.append(f"```mermaid\n{b.raw_mermaid[:200]}...\n```" if len(b.raw_mermaid) > 200 else f"```mermaid\n{b.raw_mermaid}\n```")
         else:
             msg = r.get("message", "Unknown error")
             lines.append(f"**Error:** `{msg}`")
-            lines.append(f"```mermaid\n{b.content[:300]}...\n```" if len(b.content) > 300 else f"```mermaid\n{b.content}\n```")
+            lines.append(f"```mermaid\n{b.raw_mermaid[:300]}...\n```" if len(b.raw_mermaid) > 300 else f"```mermaid\n{b.raw_mermaid}\n```")
         lines.append("")
 
     return "\n".join(lines)
@@ -250,7 +204,7 @@ def main():
         if not r.get("ok"):
             print(f"\n❌ Block {b.index} error:")
             print(f"   {r.get('message', 'Unknown')[:200]}")
-            print(f"   Content: {b.content[:100]}...")
+            print(f"   Content: {b.raw_mermaid[:100]}...")
 
     return 0 if err == 0 else 1
 

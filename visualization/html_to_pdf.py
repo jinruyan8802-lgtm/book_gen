@@ -181,31 +181,18 @@ def render_html_to_pdf(
 # -------------------------------------------------------------------
 
 def _calc_page_for_y(y: float, page_height_px: float = 1056) -> int:
-    """Convert DOM Y coordinate to 0-indexed page number.
-
-    page_height_px is the rendered page height in pixels.
-    For A4 at 96dpi with 1.5cm margins and scale=0.9, this is approximate.
-    """
+    """Convert DOM Y coordinate to 0-indexed page number."""
     if y <= 0:
         return 0
     return max(0, int(y // page_height_px))
 
 
-# -------------------------------------------------------------------
-# PDF outline (bookmark) building
-# -------------------------------------------------------------------
-
 def _build_outline_from_headings(headings: list[dict[str, Any]], page_height_px: float = 1056) -> list[dict[str, Any]]:
     """Assign page numbers to headings based on Y coordinate estimates."""
-    outline = []
-    for h in headings:
-        page = _calc_page_for_y(h["y"], page_height_px)
-        outline.append({
-            "level": h["level"],
-            "text": h["text"],
-            "page": page,
-        })
-    return outline
+    return [
+        {"level": h["level"], "text": h["text"], "page": _calc_page_for_y(h["y"], page_height_px)}
+        for h in headings
+    ]
 
 
 def add_outline_to_pdf(
@@ -300,10 +287,6 @@ def html_to_pdf_with_outline(
     html_path = Path(html_path)
     output_path = Path(output_path)
 
-    if not html_path.exists():
-        raise FileNotFoundError(f"HTML file not found: {html_path}")
-
-    # 1. Extract headings with Y positions
     headings = extract_headings_from_html(html_path)
 
     # 2. Render HTML to PDF via Playwright

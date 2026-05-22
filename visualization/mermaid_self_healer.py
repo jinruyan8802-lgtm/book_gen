@@ -9,57 +9,15 @@ import json
 import re
 import uuid
 from pathlib import Path
-from typing import NamedTuple
 
 from llm.client import LocalLLM
-
-
-MERMAID_CDN = (
-    "https://cdn.jsdelivr.net/npm/mermaid@10.9.6/dist/mermaid.esm.min.mjs"
+from visualization.renderers.mermaid_shared import (
+    MERMAID_CDN,
+    MermaidBlock,
+    decode_mermaid_from_html,
+    encode_mermaid_for_html,
+    extract_mermaid_blocks_from_html,
 )
-
-
-class MermaidBlock(NamedTuple):
-    index: int
-    html_id: str
-    raw_mermaid: str
-    line: int
-
-
-def extract_mermaid_blocks_from_html(html_path: Path) -> list[MermaidBlock]:
-    """Extract all <div class="mermaid">...</div> from HTML, decoding HTML entities."""
-    text = html_path.read_text(encoding="utf-8")
-    blocks = []
-    for i, m in enumerate(re.finditer(r'<div\s+class="mermaid"[^>]*>(.*?)</div>', text, re.DOTALL)):
-        raw = m.group(1)
-        # Decode HTML entities
-        content = (
-            raw
-            .replace("&lt;", "<")
-            .replace("&gt;", ">")
-            .replace("&amp;", "&")
-            .replace("&quot;", '"')
-            .replace("&#39;", "'")
-            .strip()
-        )
-        blocks.append(MermaidBlock(
-            index=i + 1,
-            html_id=f"mermaid-{uuid.uuid4().hex[:8]}",
-            raw_mermaid=content,
-            line=m.start(),
-        ))
-    return blocks
-
-
-def fix_html_special_chars(text: str) -> str:
-    """Escape &, <, >, ", ' to HTML entities."""
-    return (
-        text.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        .replace('"', "&quot;")
-        .replace("'", "&#39;")
-    )
 
 
 async def _validate_single_block_async(block: MermaidBlock, timeout: int = 30000) -> tuple[bool, str | None]:
@@ -133,7 +91,6 @@ class MermaidSelfHealer:
         )
         try:
             response = await self.llm.complete(prompt)
-            # Strip markdown fences if LLM accidentally includes them
             response = response.strip()
             if response.startswith("```mermaid"):
                 response = response[10:]
@@ -149,26 +106,24 @@ class MermaidSelfHealer:
         """Validate block; if error, loop up to max_retries with LLM fixes. Return (fixed_mermaid, healed, error_msg)."""
         ok, error_message = await _validate_single_block_async(block)
         if ok:
-            print(f"✅ Block {block.index}: OK")
-            return (block.raw_mermaid, True, None)  # healed=True means "validation passed"
+            print(f"Block {block.index}: OK")
+            return (block.raw_mermaid, True, None)
 
         current = block.raw_mermaid
         for attempt in range(max_retries):
-            print(f"🔧 Block {block.index}: 尝试修复...")
+            print(f"Block {block.index}: 尝试修复...")
             fixed = await self._fix_block_via_llm(current, error_message or "unknown error")
             if fixed is None:
                 continue
-            # Validate the fix
             temp_block = MermaidBlock(block.index, block.html_id, fixed, block.line)
             ok, error_message = await _validate_single_block_async(temp_block)
             if ok:
-                print(f"🔧 Block {block.index}: 尝试修复... 成功")
-                return (fixed, True, None)  # healed=True means "LLM repair succeeded"
+                print(f"Block {block.index}: 尝试修复... 成功")
+                return (fixed, True, None)
             current = fixed
 
-        # All retries failed - this block cannot be rendered by mermaid
-        print(f"⚠️  Block {block.index}: LLM 修复失败，保留原文")
-        return (block.raw_mermaid, False, error_message)  # healed=False = failed
+        print(f"Block {block.index}: LLM 修复失败，保留原文")
+        return (block.raw_mermaid, False, error_message)
 
     def heal_html(self, html_path: Path, output_path: Path | None = None, inplace: bool = False, max_retries: int = 2) -> dict:
         """Read HTML, process all mermaid blocks, write output. Returns {"total": int, "healed": int, "failed": int, "fixed_path": Path}."""
@@ -183,16 +138,12 @@ class MermaidSelfHealer:
             final_output_path.write_text(text, encoding="utf-8")
             return {"total": 0, "healed": 0, "failed": 0, "fixed_path": final_output_path}
 
-        # --- First pass: heal all blocks sequentially in a single event loop ---
-        async def heal_all() -> list[tuple[MermaidBlock, str, bool, str | None]]:
-            results = []
-            for block in blocks:
-                result = await self.heal_block(block, max_retries=max_retries)
-                results.append(result)
-            return list(zip(blocks, *zip(*results)))
+        # Heal all blocks in parallel using asyncio.gather
+        async def heal_all():
+            tasks = [self.heal_block(block, max_retries=max_retries) for block in blocks]
+            return await asyncio.gather(*tasks)
 
         # Handle nested asyncio: if we're already in an event loop, run in a new thread
-        # to avoid "asyncio.run() cannot be called from a running event loop" error
         try:
             asyncio.get_running_loop()
             in_loop = True
@@ -207,54 +158,42 @@ class MermaidSelfHealer:
             t = threading.Thread(target=run_in_thread)
             t.start()
             t.join()
-            block_results = result_holder[0]
+            results = result_holder[0]
         else:
-            block_results = asyncio.run(heal_all())
+            results = asyncio.run(heal_all())
 
-        # --- Build replacement map ---
-        # Map from html_id -> (raw_mermaid, fixed_mermaid, healed)
+        # Build replacement map keyed by html_id (O(1) lookup instead of O(n) content matching)
         replacement_map: dict[str, tuple[str, str, bool]] = {}
         healed_count = 0
         failed_count = 0
 
-        for block, fixed_mermaid, healed, error_msg in block_results:
+        for block, (fixed_mermaid, healed, error_msg) in zip(blocks, results):
             replacement_map[block.html_id] = (block.raw_mermaid, fixed_mermaid, healed)
             if healed:
                 healed_count += 1
             else:
                 failed_count += 1
 
-        # --- Second pass: synchronous string replacement using collected results ---
+        # Synchronous string replacement - use html_id from div data attribute for O(1) lookup
+        block_counter = [0]
+
         def process_block(m: re.Match) -> str:
             raw = m.group(1)
-            content = (
-                raw.replace("&lt;", "<")
-                .replace("&gt;", ">")
-                .replace("&amp;", "&")
-                .replace("&quot;", '"')
-                .replace("&#39;", "'")
-                .strip()
-            )
-            # Find matching block by decoded content
-            matched_entry = None
-            for block, (raw_mermaid, fixed_mermaid, healed) in replacement_map.items():
-                if raw_mermaid == content:
-                    matched_entry = (raw_mermaid, fixed_mermaid, healed)
-                    break
-            if matched_entry is None:
-                # Shouldn't happen, but guard against unknown blocks
-                encoded = fix_html_special_chars(content)
-                return f'<pre class="mermaid-fallback">{encoded}</pre>'
+            content = decode_mermaid_from_html(raw.strip())
+            idx = block_counter[0]
+            block_counter[0] += 1
 
-            raw_mermaid, fixed_mermaid, healed = matched_entry
-            if healed:
-                # Block is renderable (either original valid or LLM-fixed)
-                encoded = fix_html_special_chars(fixed_mermaid)
-                return f'<div class="mermaid">{encoded}</div>'
-            else:
-                # Block cannot be rendered - show as pre.mermaid-fallback with raw content
-                encoded = fix_html_special_chars(content)
-                return f'<pre class="mermaid-fallback">{encoded}</pre>'
+            if idx < len(blocks):
+                block = blocks[idx]
+                if block.html_id in replacement_map:
+                    raw_mermaid, fixed_mermaid, healed = replacement_map[block.html_id]
+                    if healed:
+                        return f'<div class="mermaid">{encode_mermaid_for_html(fixed_mermaid)}</div>'
+                    else:
+                        return f'<pre class="mermaid-fallback">{encode_mermaid_for_html(content)}</pre>'
+
+            # Fallback for unknown blocks
+            return f'<pre class="mermaid-fallback">{encode_mermaid_for_html(content)}</pre>'
 
         fixed_text = re.sub(
             r'<div\s+class="mermaid"[^>]*>(.*?)</div>',
@@ -266,6 +205,6 @@ class MermaidSelfHealer:
         final_output_path = output_path or (html_path.parent / f"{html_path.stem}_fixed.html")
         final_output_path.write_text(fixed_text, encoding="utf-8")
 
-        print(f"✅ 完成：{healed_count} 已修复，{failed_count} 回退到原文")
+        print(f"完成：{healed_count} 已修复，{failed_count} 回退到原文")
 
         return {"total": len(blocks), "healed": healed_count, "failed": failed_count, "fixed_path": final_output_path}

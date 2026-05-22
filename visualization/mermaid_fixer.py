@@ -4,6 +4,15 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# Compiled regexes for performance
+_STYLE_RE = re.compile(r'style\s+(.+?)\s+fill:[^:]+:[^:]+')
+_NEWLINES_BRACKETS_RE = re.compile(r'\[([^\]]*)\n([^\]]*)\]|\{([^}]*)\n([^}]*)\}')
+_STRING_CONCAT_RE = re.compile(r'\["([^"]+)"\s*\+\s*"([^"]+)"\]|\["([^"]+)"\s*\+\s*\'([^\']+)\'\]')
+_PAREN_AS_LABEL_RE = re.compile(r'(\w)\(([^)]+)\)(?!\s*-->|\s*---|\s*-\.->|\s*<-->|\s*==>|\s*-.->|\s*\))')
+_ROOT_MINDMAP_RE1 = re.compile(r'root\(\(([^)]*)\s*\n\s*([^)]*)\)\)')
+_ROOT_MINDMAP_RE2 = re.compile(r'root\[\(([^)]+)\)\]')
+_ROOT_MINDMAP_RE3 = re.compile(r'root\[\(([^)]+)\]\)')
+
 
 class MermaidFixer:
     """Fixes common LLM-generated Mermaid syntax errors."""
@@ -81,13 +90,10 @@ class MermaidFixer:
 
         def fix_brackets(m):
             before, after = m.group(1), m.group(2)
-            # Preserve spacing if already intentional
             if after and after[0] in ' \t':
                 return m.group(0)
-            # Skip if it looks like a flowchart decision
             if after and re.match(r'^[\s]*[+\-]', after):
                 return m.group(0)
-            # Skip if after looks like flowchart operators
             if after and after.lstrip().startswith('('):
                 stripped = after.lstrip()
                 if len(stripped) > 1 and (re.search(r'[一-鿿]', stripped) or stripped[1].isalpha()):
@@ -110,18 +116,11 @@ class MermaidFixer:
 
     def _fix_parentheses_as_labels(self, code: str) -> str:
         """Fix B(text) -> B[text] where parentheses were used as node label containers."""
-        # Mermaid interprets (text) after node ID as edge label, not node label
-        # Only fix if NOT followed by an edge operator OR a closing )
-        return re.sub(
-            r'(\w)\(([^)]+)\)(?!\s*-->|\s*---|\s*-\.->|\s*<-->|\s*==>|\s*-.->|\s*\))',
-            r'\1[\2]',
-            code
-        )
+        return _PAREN_AS_LABEL_RE.sub(r'\1[\2]', code)
 
     def _fix_string_concat(self, code: str) -> str:
         """Fix "a" + "b" -> "a b" in node labels."""
-        code = re.sub(r'\["([^"]+)"\s*\+\s*"([^"]+)"\]', r'["\1 \2"]', code)
-        code = re.sub(r'\["([^"]+)"\s*\+\s*\'([^\']+)\'\]', r'["\1 \2"]', code)
+        code = _STRING_CONCAT_RE.sub(lambda m: f'["{(m.group(1) or m.group(3))} {(m.group(2) or m.group(4))}"]', code)
         return code
 
     def _fix_style_node_ids(self, code: str) -> str:
@@ -134,20 +133,16 @@ class MermaidFixer:
         lines = code.split('\n')
         result = []
         for line in lines:
-            m = re.search(r'(style\s+.+?\bfill:[^:]+:[^:]+)', line)
+            m = _STYLE_RE.search(line)
             if m:
-                style_part = m.group(1)
-                # style_part looks like 'style NodeID fill:color:stroke'
-                # Find 'style ' and ' fill:' positions
-                style_kw_end = style_part.index('style ') + 6
-                fill_start = style_part.index(' fill:')
-                node_id = style_part[style_kw_end:fill_start]
+                node_id = m.group(1)
                 clean = re.sub(r'[一-鿿]+', '', node_id).strip()
                 if len(clean) >= 2:
-                    result.append('style ' + clean + ' fill:' + style_part[fill_start + 6:])
-                # else: skip (don't append line)
-            else:
-                result.append(line)
+                    # Reconstruct: 'style <clean> fill:color:stroke'
+                    after_fill = line[m.end():]
+                    result.append(f'style {clean} {after_fill}')
+                    continue
+            result.append(line)
         return '\n'.join(result)
 
     def _fix_pie_three_parts(self, code: str) -> str:
@@ -164,16 +159,10 @@ class MermaidFixer:
         return re.sub(r'"([^"]+)"\s*:\s*(\d+)\s*:\s*([^\n]+)', fix_line, code)
 
     def _fix_mindmap_root(self, code: str) -> str:
-        """Fix root[(text)] -> root((text)) for mindmap root nodes.
-
-        Also handles newlines inside root((text\nmore)) by joining them first.
-        """
-        # First, fix newlines inside root((text\nmore)) -> root((text more))
-        code = re.sub(r'root\(\(([^)]*)\s*\n\s*([^)]*)\)\)', r'root((\1 \2))', code)
-        # Then fix the standard root[(text)] -> root((text)) pattern
-        # Handle both ]) and )] orderings - try )] first (more specific)
-        code = re.sub(r'root\[\(([^)]+)\)\]', r'root((\1))', code)
-        code = re.sub(r'root\[\(([^)]+)\]\)', r'root((\1))', code)
+        """Fix root[(text)] -> root((text)) for mindmap root nodes."""
+        code = _ROOT_MINDMAP_RE1.sub(r'root((\1 \2))', code)
+        code = _ROOT_MINDMAP_RE2.sub(r'root((\1))', code)
+        code = _ROOT_MINDMAP_RE3.sub(r'root((\1))', code)
         return code
 
     def validate(self, code: str) -> tuple[bool, str | None]:
