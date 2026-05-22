@@ -117,19 +117,27 @@ async def _render_html_to_pdf_async(
         except Exception:
             pass  # No mermaid blocks or timeout, continue
 
-        # CDP print to PDF
+        # CDP print to PDF with page numbers
         margin_obj = {
             "top": margin,
             "bottom": margin,
             "left": margin,
             "right": margin,
         }
+        # Use Playwright's displayHeaderFooter feature with page number template
+        footer_template = """
+        <div style="font-size: 10px; width: 100%; text-align: center; color: #666;">
+            Page <span class="pageNumber"></span> of <span class="totalPages"></span>
+        </div>
+        """
         await page.pdf(
             path=str(output_path),
             format=page_size,
             margin=margin_obj,
             print_background=True,
             scale=scale,
+            display_header_footer=True,
+            footer_template=footer_template,
         )
         await browser.close()
 

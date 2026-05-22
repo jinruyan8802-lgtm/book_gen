@@ -1,10 +1,7 @@
 """Main CLI for knowledge graph builder."""
 import argparse
 import asyncio
-import os
 import sys
-import subprocess
-import webbrowser
 from pathlib import Path
 
 # Add parent dir to path for imports
@@ -12,33 +9,9 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from config import config
 from pipeline.agent import KnowledgeGraphAgent
-from visualization.html_renderer import render_graph_html
 from visualization.book_generator import generate_book_html
+from visualization.html_to_pdf import html_to_pdf_with_outline
 from exceptions import GraphNotFoundError
-
-
-def _open_in_browser(path: Path) -> None:
-    """Open HTML file in browser, handling headless environments gracefully."""
-    url = f"file://{path.absolute()}"
-    browsers = [
-        ("xdg-open", ["xdg-open", url]),
-        ("gio", ["gio", "open", url]),
-        ("wslview", ["wslview", url]),
-        ("browser", None),  # fallback to webbrowser module
-    ]
-    for name, cmd in browsers:
-        if cmd is None:
-            try:
-                webbrowser.open(url)
-                return
-            except Exception:
-                continue
-        try:
-            subprocess.run(cmd, capture_output=True, timeout=5)
-            return
-        except (FileNotFoundError, subprocess.TimeoutExpired, Exception):
-            continue
-    print(f"  💡 无法自动打开浏览器，请手动访问: {url}")
 
 
 def main():
@@ -48,11 +21,6 @@ def main():
     # build command
     build_parser = subparsers.add_parser("build", help="构建知识图谱")
     build_parser.add_argument("keyword", help="技术关键词")
-    build_parser.add_argument("--view", action="store_true", help="构建后自动打开查看")
-
-    # view command
-    view_parser = subparsers.add_parser("view", help="查看现有知识图谱")
-    view_parser.add_argument("keyword", help="技术关键词")
 
     # check command
     check_parser = subparsers.add_parser("check", help="检查并修复HTML中的Mermaid语法")
@@ -62,8 +30,8 @@ def main():
     expand_parser = subparsers.add_parser("expand", help="扩展知识图谱")
     expand_parser.add_argument("keyword", help="技术关键词")
     expand_parser.add_argument("--node", help="指定要深挖的节点ID")
-    expand_parser.add_argument("--book", action="store_true", help="展开为书籍")
-    expand_parser.add_argument("--pdf", action="store_true", help="生成PDF格式书籍")
+    expand_parser.add_argument("--book", action="store_true", help="展开为书籍并生成PDF")
+    expand_parser.add_argument("--rawpdf", action="store_true", help="生成PDF格式书籍")
 
     args = parser.parse_args()
 
@@ -74,16 +42,14 @@ def main():
     agent = KnowledgeGraphAgent()
 
     if args.command == "build":
-        asyncio.run(build_command(agent, args.keyword, args.view))
-    elif args.command == "view":
-        view_command(agent, args.keyword)
+        asyncio.run(build_command(agent, args.keyword))
     elif args.command == "check":
         check_command(args.html)
     elif args.command == "expand":
-        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.pdf))
+        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.rawpdf))
 
 
-async def build_command(agent: KnowledgeGraphAgent, keyword: str, auto_view: bool):
+async def build_command(agent: KnowledgeGraphAgent, keyword: str):
     """Build a new knowledge graph."""
     print(f"🔍 开始构建知识图谱: {keyword}")
 
@@ -101,34 +67,6 @@ async def build_command(agent: KnowledgeGraphAgent, keyword: str, auto_view: boo
 
     print(f"  ✅ 图谱构建完成: {kg.stats()['total_nodes']} 节点, {kg.stats()['total_edges']} 关系")
 
-    # Render HTML
-    output_dir = Path(config.GRAPH_OUTPUT_DIR) / keyword.replace("/", "_")
-    output_dir.mkdir(parents=True, exist_ok=True)
-
-    html_path = output_dir / "graph_viewer.html"
-    render_graph_html(kg, html_path)
-    print(f"  📊 视图已生成: {html_path}")
-
-    if auto_view:
-        _open_in_browser(html_path)
-
-
-def view_command(agent: KnowledgeGraphAgent, keyword: str):
-    """View an existing knowledge graph."""
-    try:
-        kg = agent.load(keyword)
-        output_dir = Path(config.GRAPH_OUTPUT_DIR) / keyword.replace("/", "_")
-        html_path = output_dir / "graph_viewer.html"
-
-        render_graph_html(kg, html_path)
-        print(f"  📊 视图已更新: {html_path}")
-
-        _open_in_browser(html_path)
-    except GraphNotFoundError:
-        print(f"  ❌ 未找到关键词 '{keyword}' 的图谱。请先运行 'build' 命令。")
-    except Exception as e:
-        print(f"  ❌ 错误: {e}")
-
 
 def check_command(html_path: Path):
     """Check and fix Mermaid syntax in HTML file (overwrites original)."""
@@ -145,7 +83,7 @@ def check_command(html_path: Path):
     print(f"  📄 文件已更新: {html_path}")
 
 
-async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_pdf: bool):
+async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_rawpdf: bool):
     """Expand the graph."""
     try:
         kg = agent.load(keyword)
@@ -153,7 +91,7 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
         print(f"  ❌ 未找到关键词 '{keyword}' 的图谱。请先运行 'build' 命令。")
         return
 
-    if to_pdf:
+    if to_rawpdf:
         print(f"  ❌ PDF生成需要先有书籍内容，请先使用 --book 生成书籍")
         return
 
@@ -169,6 +107,20 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
             book_html_path = generate_book_html(kg, outline, chapters, output_dir)
             print(f"  ✅ 书籍已生成: {book_html_path}")
             print(f"     已生成 {len(chapters)}/{len(outline)} 章")
+
+            # Convert HTML to PDF in a separate thread to avoid event loop issues
+            print(f"  📄 正在转换为PDF...")
+            import threading
+            pdf_result_holder = [None]
+            def generate_pdf():
+                pdf_path = book_html_path.with_suffix(".pdf")
+                pdf_result_holder[0] = (pdf_path, html_to_pdf_with_outline(book_html_path, pdf_path))
+            t = threading.Thread(target=generate_pdf)
+            t.start()
+            t.join()
+            pdf_path, pdf_result = pdf_result_holder[0]
+            print(f"  ✅ PDF已生成: {pdf_path}")
+            print(f"     共 {pdf_result['pages']} 页, {len(pdf_result['outline'])} 个书签")
         else:
             error = result.get('error', '未知错误')
             print(f"  ❌ 书籍生成失败: {error}")

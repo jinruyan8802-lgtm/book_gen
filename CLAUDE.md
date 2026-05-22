@@ -32,17 +32,12 @@ Any particular code examples or use cases?
 cd /home/jinru/workon/book_gen
 source venv/bin/activate
 
-# --- Build / View ---
+# --- Build ---
 python main.py build "分布式系统"
-python main.py build "分布式系统" --view      # Build + auto-open in browser
-python main.py view "分布式系统"              # Re-render HTML from saved graph
 
 # --- Expand ---
-python main.py expand "分布式系统" --book                    # Full LLM pipeline -> HTML book
-python main.py expand "分布式系统" --book --check-mermaid    # + validate Mermaid syntax
-python main.py expand "分布式系统" --book --fix-mermaid     # + check and write fixed HTML (新文件)
-python main.py expand "分布式系统" --book --skip-llm         # Regenerate HTML from debug_chapters (no LLM)
-python main.py expand "分布式系统" --pdf                     # Generate PDF from debug_chapters
+python main.py expand "分布式系统" --book                    # Full LLM pipeline -> HTML book + PDF
+python main.py expand "分布式系统" --rawpdf                  # Generate PDF (requires existing book HTML)
 python main.py expand "分布式系统" --node node_002           # Deep-dive one node
 
 # --- Mermaid check / fix ---
@@ -107,8 +102,8 @@ JSON-only persistence at `output/{keyword}/graph.json` via `GraphStore`. No data
 
 ### Visualization
 
-- `html_renderer.py`: Generates `graph_viewer.html` with Mermaid.js mind-map + interactive sidebar (clickable nodes, category stats, history timeline)
 - `book_generator.py`: Generates `book/index.html` with TOC and chapter content. Uses `mistune` (Markdown → HTML) with a custom `MermaidHTMLRenderer` that delegates Mermaid cleanup to `MermaidFixer.fix()`
+- `html_to_pdf.py`: Converts HTML book to PDF with outline/bookmarks using Playwright + pypdf
 - `mermaid_checker_cli.py`: Headless Playwright + Mermaid 10.9.6 validator for syntax-checking generated HTML
 
 ### Mermaid Fixer (visualization/mermaid_fixer.py)
@@ -139,14 +134,13 @@ When `--skip-llm` is used, the pipeline bypasses LLM calls and reads existing ch
 output/
   {keyword}/
     graph.json              # Serialized KnowledgeGraph
-    graph_viewer.html       # Interactive graph viewer
     debug_chapters/         # Raw chapter markdown from LLM pipeline
       chapter_001_前言.md
       chapter_002_第一章xxx.md
       ...
-    book/                   # Generated HTML book
-      index.html
-    book_*.pdf              # Generated PDF (when --pdf)
+    book/                   # Generated HTML book + PDF
+      {keyword}_{timestamp}.html
+      {keyword}_{timestamp}.pdf
 ```
 
 ## Dependencies
