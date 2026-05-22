@@ -6,6 +6,7 @@ from llm.client import LocalLLM
 from graph.models import KnowledgeGraph
 from pipeline.state import ExpansionState
 from pipeline.utils import fuzzy_match_node
+from pipeline.nodes.generate_interview import node_generate_interview
 
 logger = logging.getLogger(__name__)
 
@@ -97,4 +98,14 @@ async def node_write_chapters(state: ExpansionState, llm: LocalLLM) -> dict[str,
         except Exception as e:
             logger.warning(f"章节生成失败: {chapter.get('chapter', 'unknown')} - {e}")
 
-    return {"chapters": chapters}
+    # Generate interview chapter
+    interview_chapter = ""
+    try:
+        from search.duckduckgo import DuckDuckGoSearch
+        search_client = DuckDuckGoSearch()
+        result = await node_generate_interview(state, llm, search_client)
+        interview_chapter = result.get("interview_chapter", "")
+    except Exception as e:
+        logger.warning(f"Interview chapter generation failed: {e}")
+
+    return {"chapters": chapters, "interview_chapter": interview_chapter}
