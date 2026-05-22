@@ -7,7 +7,8 @@ from langgraph.graph import StateGraph, END
 from pipeline.state import ExpansionState
 from pipeline.nodes import (
     seed_discovery, search_topics, build_graph,
-    build_outline, write_chapters, subgraph_focus, expand_graph
+    build_outline, write_chapters, subgraph_focus, expand_graph,
+    generate_interview
 )
 from llm.client import LocalLLM
 from search.duckduckgo import DuckDuckGoSearch
@@ -55,8 +56,7 @@ def create_expand_all_agent(llm: LocalLLM, store: GraphStore):
         return await write_chapters.node_write_chapters(state, llm)
 
     async def run_generate_interview(state: ExpansionState) -> dict[str, Any]:
-        # interview_chapter is already generated in write_chapters
-        return {"interview_chapter": state.interview_chapter}
+        return await generate_interview.node_generate_interview(state, llm)
 
     workflow = StateGraph(ExpansionState)
 

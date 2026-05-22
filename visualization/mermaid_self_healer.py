@@ -20,8 +20,8 @@ from visualization.renderers.mermaid_shared import (
 )
 
 
-async def _validate_single_block_async(block: MermaidBlock, timeout: int = 30000) -> tuple[bool, str | None]:
-    """Use headless Playwright with Mermaid 10.9.6 to validate one block (async version)."""
+def _validate_single_block(block: MermaidBlock, timeout: int = 30000) -> tuple[bool, str | None]:
+    """Use headless Playwright with Mermaid 10.9.6 to validate one block."""
     blocks_json = json.dumps({block.html_id: block.raw_mermaid}, ensure_ascii=False)
     html_content = f"""<!DOCTYPE html>
 <html>
@@ -39,34 +39,29 @@ window.__mermaidReady = true;
 </body>
 </html>"""
 
-    from playwright.async_api import async_playwright
-    browser = None
-    try:
-        async with async_playwright() as p:
-            browser = await p.chromium.launch()
-            page = await browser.new_page()
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        browser = p.chromium.launch()
+        page = browser.new_page()
 
-            console_errors = []
-            page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
+        console_errors = []
+        page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-            await page.set_content(html_content, timeout=timeout)
-            await page.wait_for_function("window.__mermaidReady === true && window.__mermaidBlocks !== undefined", timeout=timeout)
+        page.set_content(html_content, timeout=timeout)
+        page.wait_for_function("window.__mermaidReady === true && window.__mermaidBlocks !== undefined", timeout=timeout)
 
-            parse_script = f"""
-            Promise.all(Object.entries(window.__mermaidBlocks).map(([id, code]) =>
-                window.mermaid.parse(code)
-                    .then(() => ({{ id, ok: true }}))
-                    .catch(e => ({{ id, ok: false, message: e.message || String(e) }}))
-            ))
-            """
-            try:
-                raw_results = await page.evaluate(parse_script)
-                result = raw_results[0] if raw_results else {"ok": False, "message": "no result"}
-            except Exception as e:
-                result = {"ok": False, "message": str(e)}
-    finally:
-        if browser:
-            await browser.close()
+        parse_script = """
+        Promise.all(Object.entries(window.__mermaidBlocks).map(([id, code]) =>
+            window.mermaid.parse(code)
+                .then(() => ({ id, ok: true }))
+                .catch(e => ({ id, ok: false, message: e.message || String(e) }))
+        ))
+        """
+        try:
+            raw_results = page.evaluate(parse_script)
+            result = raw_results[0] if raw_results else {"ok": False, "message": "no result"}
+        except Exception as e:
+            result = {"ok": False, "message": str(e)}
 
     if not result.get("ok"):
         error_msg = result.get("message", "Unknown error")
@@ -80,7 +75,7 @@ class MermaidSelfHealer:
     def __init__(self):
         self.llm = LocalLLM()
 
-    async def _fix_block_via_llm(self, broken_mermaid: str, error_message: str) -> str | None:
+    def _fix_block_via_llm(self, broken_mermaid: str, error_message: str) -> str | None:
         """Send broken mermaid + error to LLM with English fix prompt, return corrected mermaid (no markdown fences)."""
         prompt = (
             "You are a Mermaid diagram syntax fixer. The following Mermaid diagram has a syntax error.\n"
@@ -90,7 +85,7 @@ class MermaidSelfHealer:
             "Output only the raw Mermaid syntax."
         )
         try:
-            response = await self.llm.complete(prompt)
+            response = asyncio.get_event_loop().run_until_complete(self.llm.complete(prompt))
             response = response.strip()
             if response.startswith("```mermaid"):
                 response = response[10:]
@@ -102,9 +97,9 @@ class MermaidSelfHealer:
         except Exception:
             return None
 
-    async def heal_block(self, block: MermaidBlock, max_retries: int = 2) -> tuple[str, bool, str | None]:
+    def heal_block(self, block: MermaidBlock, max_retries: int = 2) -> tuple[str, bool, str | None]:
         """Validate block; if error, loop up to max_retries with LLM fixes. Return (fixed_mermaid, healed, error_msg)."""
-        ok, error_message = await _validate_single_block_async(block)
+        ok, error_message = _validate_single_block(block)
         if ok:
             print(f"Block {block.index}: OK")
             return (block.raw_mermaid, True, None)
@@ -112,11 +107,11 @@ class MermaidSelfHealer:
         current = block.raw_mermaid
         for attempt in range(max_retries):
             print(f"Block {block.index}: 尝试修复...")
-            fixed = await self._fix_block_via_llm(current, error_message or "unknown error")
+            fixed = self._fix_block_via_llm(current, error_message or "unknown error")
             if fixed is None:
                 continue
             temp_block = MermaidBlock(block.index, block.html_id, fixed, block.line)
-            ok, error_message = await _validate_single_block_async(temp_block)
+            ok, error_message = _validate_single_block(temp_block)
             if ok:
                 print(f"Block {block.index}: 尝试修复... 成功")
                 return (fixed, True, None)
@@ -126,7 +121,7 @@ class MermaidSelfHealer:
         return (block.raw_mermaid, False, error_message)
 
     def heal_html(self, html_path: Path, output_path: Path | None = None, inplace: bool = False, max_retries: int = 2) -> dict:
-        """Read HTML, process all mermaid blocks, write output. Returns {"total": int, "healed": int, "failed": int, "fixed_path": Path}."""
+        """Read HTML, process all mermaid blocks serially, write output. Returns {"total": int, "healed": int, "failed": int, "fixed_path": Path}."""
         if inplace:
             output_path = html_path
 
@@ -138,29 +133,22 @@ class MermaidSelfHealer:
             final_output_path.write_text(text, encoding="utf-8")
             return {"total": 0, "healed": 0, "failed": 0, "fixed_path": final_output_path}
 
-        # Heal all blocks in parallel using asyncio.gather
-        async def heal_all():
-            tasks = [self.heal_block(block, max_retries=max_retries) for block in blocks]
-            return await asyncio.gather(*tasks)
-
-        # Handle nested asyncio: if we're already in an event loop, run in a new thread
+        # Detect if we're inside an asyncio event loop - if so, run in thread to avoid Sync API conflict
         try:
             asyncio.get_running_loop()
             in_loop = True
         except RuntimeError:
             in_loop = False
 
+        def heal_one(block: MermaidBlock) -> tuple[str, bool, str | None]:
+            return self.heal_block(block, max_retries=max_retries)
+
         if in_loop:
-            import threading
-            result_holder = []
-            def run_in_thread():
-                result_holder.append(asyncio.run(heal_all()))
-            t = threading.Thread(target=run_in_thread)
-            t.start()
-            t.join()
-            results = result_holder[0]
+            import concurrent.futures
+            with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+                results = list(executor.map(heal_one, blocks))
         else:
-            results = asyncio.run(heal_all())
+            results = [self.heal_block(block, max_retries=max_retries) for block in blocks]
 
         # Build replacement map keyed by html_id (O(1) lookup instead of O(n) content matching)
         replacement_map: dict[str, tuple[str, str, bool]] = {}
