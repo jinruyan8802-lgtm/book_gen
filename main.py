@@ -104,7 +104,8 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
 
         if chapters:
             output_dir = Path(config.BOOK_OUTPUT_DIR)
-            book_html_path = generate_book_html(kg, outline, chapters, output_dir)
+            interview_chapter = result.get("interview_chapter", "")
+            book_html_path = generate_book_html(kg, outline, chapters, output_dir, interview_chapter)
             print(f"  ✅ 书籍已生成: {book_html_path}")
             print(f"     已生成 {len(chapters)}/{len(outline)} 章")
 
