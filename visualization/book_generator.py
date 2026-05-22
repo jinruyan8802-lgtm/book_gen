@@ -172,7 +172,8 @@ def generate_book_html(
     kg: KnowledgeGraph,
     outline: list[dict],
     chapters: dict[str, str],
-    output_dir: Path
+    output_dir: Path,
+    interview_chapter: str = ""  # NEW parameter
 ) -> Path:
     """Generate HTML book from chapters."""
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -198,6 +199,17 @@ def generate_book_html(
             <div class="chapter-content">{content}</div>
         </section>
         ''')
+
+    # Build interview chapter section HTML
+    interview_section_html = ""
+    if interview_chapter:
+        interview_content = _markdown(_preprocess_markdown(interview_chapter, chapter_title="面试题"))
+        interview_section_html = f'''
+<section id="interview" class="chapter">
+    <h2>面试题</h2>
+    <div class="chapter-content">{interview_content}</div>
+</section>
+'''
 
     html = f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -254,6 +266,7 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
         <li><a href="#intro">前言</a></li>
         {''.join(chapter_items)}
         <li><a href="#summary">总结</a></li>
+        <li><a href="#interview">附录 面试题</a></li>
     </ul>
 </div>
 
@@ -275,6 +288,7 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     </div>
 </section>
 
+{interview_section_html}
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.6/dist/mermaid.min.js"></script>
 <script>
 mermaid.initialize({{ startOnLoad: true, securityLevel: 'loose' }});
