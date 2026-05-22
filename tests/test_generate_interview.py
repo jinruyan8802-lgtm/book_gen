@@ -20,8 +20,20 @@ async def test_generates_interview_chapter(mock_state):
     mock_llm = AsyncMock()
     mock_llm.complete.return_value = "## 第N章 分布式系统面试题\n\n### 简单\n\n1. **题目**"
     mock_search = MagicMock()
-    mock_search.search.return_value = ["分布式系统面试题1", "分布式系统面试题2"]
+    mock_search.search.return_value = [
+        {"snippet": "分布式系统面试题1"},
+        {"snippet": "分布式系统面试题2"}
+    ]
 
     result = await node_generate_interview(mock_state, mock_llm, mock_search)
     assert "interview_chapter" in result
     assert len(result["interview_chapter"]) > 0
+
+@pytest.mark.asyncio
+async def test_returns_empty_when_no_graph():
+    """Test that when state.graph is None, it returns empty string."""
+    state = ExpansionState(mode="expand_all", keyword="分布式系统", graph=None)
+    mock_llm = AsyncMock()
+
+    result = await node_generate_interview(state, mock_llm, None)
+    assert result == {"interview_chapter": ""}

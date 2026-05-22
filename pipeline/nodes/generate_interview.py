@@ -46,7 +46,7 @@ async def node_generate_interview(
     search_snippets = []
     if search_client:
         try:
-            results = search_client.search(SEARCH_QUERY.format(keyword=kg.keyword), num=10)
+            results = search_client.search(SEARCH_QUERY.replace("{keyword}", kg.keyword), num=10)
             for r in results:
                 snippet = r.get("snippet", "") if isinstance(r, dict) else str(r)
                 search_snippets.append(snippet[:200])
