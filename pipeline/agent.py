@@ -54,14 +54,20 @@ def create_expand_all_agent(llm: LocalLLM, store: GraphStore):
     async def run_write_chapters(state: ExpansionState) -> dict[str, Any]:
         return await write_chapters.node_write_chapters(state, llm)
 
+    async def run_generate_interview(state: ExpansionState) -> dict[str, Any]:
+        # interview_chapter is already generated in write_chapters
+        return {"interview_chapter": state.interview_chapter}
+
     workflow = StateGraph(ExpansionState)
 
     workflow.add_node("build_outline", run_build_outline)
     workflow.add_node("write_chapters", run_write_chapters)
+    workflow.add_node("generate_interview", run_generate_interview)
 
     workflow.set_entry_point("build_outline")
     workflow.add_edge("build_outline", "write_chapters")
-    workflow.add_edge("write_chapters", END)
+    workflow.add_edge("write_chapters", "generate_interview")
+    workflow.add_edge("generate_interview", END)
 
     return workflow.compile()
 
