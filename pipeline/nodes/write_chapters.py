@@ -1,13 +1,13 @@
 """Write chapters node."""
-import re
-from difflib import SequenceMatcher
+import logging
 from typing import Any
 
 from llm.client import LocalLLM
 from graph.models import KnowledgeGraph
 from pipeline.state import ExpansionState
+from pipeline.utils import fuzzy_match_node
 
-logger = __import__('logging').getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 
 SYSTEM_PROMPT = """你是一个专业的技术书籍作者。根据给定的章节大纲和知识图谱，撰写详细的技术书籍章节内容。
@@ -35,36 +35,6 @@ USER_PROMPT = """章节标题: {chapter_title}
 请撰写章节内容。确保内容与章节编号和标题对应，不要写其他章节的内容。"""
 
 
-def normalize_string(s: str) -> str:
-    """Normalize a string for fuzzy matching: lowercase, remove punctuation, strip spaces."""
-    s = s.lower()
-    s = re.sub(r'[^\w\s]', '', s)
-    s = re.sub(r'\s+', '', s)
-    return s
-
-
-def fuzzy_match_node(node_name: str, node_names: list[str], threshold: float = 0.6) -> str | None:
-    """Match a node name against a list using fuzzy matching."""
-    normalized_input = normalize_string(node_name)
-
-    for name in node_names:
-        if normalize_string(name) == normalized_input:
-            return name
-
-    for name in node_names:
-        norm_name = normalize_string(name)
-        if norm_name in normalized_input or normalized_input in norm_name:
-            return name
-
-    best_match = None
-    best_ratio = 0.0
-    for name in node_names:
-        ratio = SequenceMatcher(None, normalized_input, normalize_string(name)).ratio()
-        if ratio > best_ratio and ratio >= threshold:
-            best_ratio = ratio
-            best_match = name
-
-    return best_match
 
 
 async def _write_single_chapter(

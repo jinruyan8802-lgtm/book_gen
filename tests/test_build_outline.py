@@ -2,9 +2,8 @@
 import pytest
 
 from graph.models import KnowledgeGraph, Node, NodeCategory
+from pipeline.utils import normalize_string, fuzzy_match_node
 from pipeline.nodes.build_outline import (
-    normalize_string,
-    fuzzy_match_node,
     validate_and_fix_nodes,
     generate_fallback_summary,
     format_nodes_for_prompt,

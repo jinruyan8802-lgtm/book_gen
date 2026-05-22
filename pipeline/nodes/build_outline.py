@@ -1,12 +1,11 @@
 """Build book outline from graph."""
-import re
-from difflib import SequenceMatcher
 from typing import Any
 
 from llm.client import LocalLLM
 from graph.models import KnowledgeGraph
 from graph.networkx_helpers import topological_layers
 from pipeline.state import ExpansionState
+from pipeline.utils import fuzzy_match_node
 
 
 SYSTEM_PROMPT = """你是一个技术书籍大纲设计专家。根据知识图谱的结构，设计一本技术书籍的章节目录。
@@ -38,43 +37,6 @@ USER_PROMPT = """技术关键词: {keyword}
 请设计书籍大纲。"""
 
 
-def normalize_string(s: str) -> str:
-    """Normalize a string for fuzzy matching: lowercase, remove punctuation, strip spaces."""
-    s = s.lower()
-    s = re.sub(r'[^\w\s]', '', s)  # remove punctuation
-    s = re.sub(r'\s+', '', s)  # remove all whitespace
-    return s
-
-
-def fuzzy_match_node(node_name: str, node_names: list[str], threshold: float = 0.6) -> str | None:
-    """Try to match a node name against a list of node names using fuzzy matching.
-
-    Returns the matched node name from node_names, or None if no match found.
-    Uses normalized string comparison and containment check.
-    """
-    normalized_input = normalize_string(node_name)
-
-    # First try exact match after normalization
-    for name in node_names:
-        if normalize_string(name) == normalized_input:
-            return name
-
-    # Then try containment (one contains the other)
-    for name in node_names:
-        norm_name = normalize_string(name)
-        if norm_name in normalized_input or normalized_input in norm_name:
-            return name
-
-    # Finally try SequenceMatcher for similarity
-    best_match = None
-    best_ratio = 0.0
-    for name in node_names:
-        ratio = SequenceMatcher(None, normalized_input, normalize_string(name)).ratio()
-        if ratio > best_ratio and ratio >= threshold:
-            best_ratio = ratio
-            best_match = name
-
-    return best_match
 
 
 def validate_and_fix_nodes(chapter: dict[str, Any], kg: KnowledgeGraph) -> dict[str, Any]:
