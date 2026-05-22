@@ -34,6 +34,7 @@ class ExpansionState:
     # Book generation
     outline: list[dict[str, Any]] = field(default_factory=list)
     chapters: dict[str, str] = field(default_factory=dict)
+    interview_chapter: str = ""  # Markdown content for interview chapter
 
     # Error tracking
     error: str | None = None
