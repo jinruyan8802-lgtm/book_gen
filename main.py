@@ -32,6 +32,7 @@ def main():
     expand_parser.add_argument("--node", help="指定要深挖的节点ID")
     expand_parser.add_argument("--book", action="store_true", help="展开为书籍并生成PDF")
     expand_parser.add_argument("--rawpdf", action="store_true", help="生成PDF格式书籍")
+    expand_parser.add_argument("--mdpdf", action="store_true", help="生成Markdown后直接转为PDF（不经过HTML）")
 
     args = parser.parse_args()
 
@@ -46,7 +47,7 @@ def main():
     elif args.command == "check":
         check_command(args.html)
     elif args.command == "expand":
-        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.rawpdf))
+        asyncio.run(expand_command(agent, args.keyword, args.node, args.book, args.rawpdf, args.mdpdf))
 
 
 async def build_command(agent: KnowledgeGraphAgent, keyword: str):
@@ -83,7 +84,7 @@ def check_command(html_path: Path):
     print(f"  📄 文件已更新: {html_path}")
 
 
-async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_rawpdf: bool):
+async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str | None, to_book: bool, to_rawpdf: bool, to_mdpdf: bool):
     """Expand the graph."""
     try:
         kg = agent.load(keyword)
@@ -93,6 +94,31 @@ async def expand_command(agent: KnowledgeGraphAgent, keyword: str, node_id: str 
 
     if to_rawpdf:
         print(f"  ❌ PDF生成需要先有书籍内容，请先使用 --book 生成书籍")
+        return
+
+    if to_mdpdf:
+        print(f"📚 开始将图谱展开为书籍 (Markdown→PDF)...")
+        result = await agent.expand_all(kg)
+
+        chapters = result.get("chapters", {})
+        outline = result.get("outline", [])
+
+        if chapters:
+            output_dir = Path(config.BOOK_OUTPUT_DIR)
+            from visualization.book_generator import generate_book_markdown, markdown_to_pdf
+
+            print(f"  ✅ 章节内容已生成 ({len(chapters)}/{len(outline)}章)")
+
+            md_path, full_md = generate_book_markdown(outline, chapters, output_dir, kg.keyword)
+            print(f"  ✅ Markdown已生成: {md_path}")
+
+            pdf_path = markdown_to_pdf(full_md, output_dir, kg.keyword)
+            print(f"  ✅ PDF已生成: {pdf_path}")
+        else:
+            error = result.get('error', '未知错误')
+            print(f"  ❌ 书籍生成失败: {error}")
+            if not outline:
+                print(f"     提示: 大纲生成可能失败了，请检查 LLM 服务是否正常运行")
         return
 
     elif to_book:
