@@ -123,6 +123,84 @@ def generate_book_markdown(
     return md_path, full_md
 
 
+def markdown_to_pdf(
+    full_md: str,
+    output_dir: Path,
+    keyword: str = "book"
+) -> Path:
+    """Convert markdown string to PDF with pypdf outline bookmarks.
+
+    Args:
+        full_md: Complete markdown content as string.
+        output_dir: Base output directory.
+        keyword: Book title keyword.
+
+    Returns:
+        Path to the generated PDF file.
+    """
+    from md2pdf.converter import convert_markdown_to_pdf
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    keyword_slug = keyword.replace("/", "_").replace(" ", "_")
+    keyword_dir = output_dir / keyword_slug
+    keyword_dir.mkdir(parents=True, exist_ok=True)
+    pdf_path = keyword_dir / f"{keyword_slug}_{timestamp}.pdf"
+
+    convert_markdown_to_pdf(
+        markdown_text=full_md,
+        output_path=str(pdf_path),
+        title=keyword,
+        enable_mermaid=True,
+        page_numbers=True,
+        page_size='a4',
+        orientation='portrait',
+        font_name=str(Path.home() / '.local/share/fonts/wqy-microhei.ttf'),
+        mermaid_scale=2,
+        mermaid_theme='default',
+        emoji_strategy='auto'
+    )
+
+    # Add PDF outline (bookmarks) using pypdf
+    try:
+        from pypdf import PdfReader, PdfWriter
+        import re
+
+        reader = PdfReader(pdf_path)
+        writer = PdfWriter()
+        for page in reader.pages:
+            writer.add_page(page)
+
+        # Extract headings from markdown to build outline
+        headings = []
+        for match in re.finditer(r'^(#{1,2})\s+(.+)$', full_md, re.MULTILINE):
+            level = len(match.group(1))
+            text = match.group(2).strip()[:50]
+            if text and text not in ['目录', '前言', '总结']:
+                headings.append((level, text))
+
+        # Build outline tree
+        if headings:
+            outline_root = writer.add_outline_item("目录", page_number=0)
+            prev_items = {1: outline_root}
+
+            for level, text in headings:
+                if level == 1:
+                    item = writer.add_outline_item(text, page_number=0, parent=outline_root)
+                    prev_items[1] = item
+                elif level == 2:
+                    parent = prev_items.get(1, outline_root)
+                    item = writer.add_outline_item(text, page_number=0, parent=parent)
+                    prev_items[2] = item
+
+        with open(pdf_path, 'wb') as f:
+            writer.write(f)
+    except Exception as e:
+        logger.warning(f"Failed to add PDF outline: {e}")
+
+    logger.info(f"PDF generated: {pdf_path}")
+    return pdf_path
+
+
 def generate_book_pdf(
     outline: list[dict],
     chapters: dict[str, str],

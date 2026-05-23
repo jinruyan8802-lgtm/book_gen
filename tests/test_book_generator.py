@@ -26,3 +26,37 @@ def test_generate_book_markdown_returns_path_and_content():
     assert "## 第一章 基础理论" in full_md
     assert "## 第二章 核心组件" in full_md
     assert "## 总结" in full_md
+
+
+def test_markdown_to_pdf_returns_path():
+    from visualization.book_generator import markdown_to_pdf
+
+    # Use a simple known markdown
+    full_md = """# 测试主题
+
+## 目录
+- 第1章 第一章
+
+---
+
+## 前言
+前言内容。
+
+---
+
+## 第一章
+章节内容。
+
+---
+
+## 总结
+总结内容。
+"""
+    output_dir = Path(tempfile.mkdtemp())
+    keyword = "测试主题"
+
+    pdf_path = markdown_to_pdf(full_md, output_dir, keyword)
+
+    assert pdf_path.exists()
+    assert pdf_path.suffix == ".pdf"
+    assert pdf_path.stat().st_size > 1000
