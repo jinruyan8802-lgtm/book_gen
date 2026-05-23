@@ -29,7 +29,7 @@ Any particular code examples or use cases?
 ## Commands
 
 ```bash
-cd /home/jinru/workon/book_gen
+cd book_gen
 source venv/bin/activate
 
 # --- Build ---
