@@ -146,19 +146,23 @@ def markdown_to_pdf(
     keyword_dir.mkdir(parents=True, exist_ok=True)
     pdf_path = keyword_dir / f"{keyword_slug}_{timestamp}.pdf"
 
-    convert_markdown_to_pdf(
-        markdown_text=full_md,
-        output_path=str(pdf_path),
-        title=keyword,
-        enable_mermaid=True,
-        page_numbers=True,
-        page_size='a4',
-        orientation='portrait',
-        font_name=str(Path.home() / '.local/share/fonts/wqy-microhei.ttf'),
-        mermaid_scale=2,
-        mermaid_theme='default',
-        emoji_strategy='auto'
-    )
+    try:
+        convert_markdown_to_pdf(
+            markdown_text=full_md,
+            output_path=str(pdf_path),
+            title=keyword,
+            enable_mermaid=True,
+            page_numbers=True,
+            page_size='a4',
+            orientation='portrait',
+            font_name=str(Path.home() / '.local/share/fonts/wqy-microhei.ttf'),
+            mermaid_scale=2,
+            mermaid_theme='default',
+            emoji_strategy='auto'
+        )
+    except Exception as e:
+        logger.warning(f"Failed to convert markdown to PDF: {e}")
+        raise
 
     # Add PDF outline (bookmarks) using pypdf
     try:
