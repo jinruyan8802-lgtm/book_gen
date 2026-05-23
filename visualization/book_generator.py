@@ -97,7 +97,10 @@ def generate_book_markdown(
     # Add chapters
     for ch in outline:
         title = ch.get("chapter", "")
-        raw_content = chapters.get(title, "内容待生成...")
+        raw_content = chapters.get(title)
+        if raw_content is None:
+            logger.warning(f"Chapter not found in chapters dict: {title}")
+            raw_content = "内容待生成..."
         md_lines.append(f"## {title}\n\n")
         md_lines.append(raw_content)
         md_lines.append("\n\n---\n\n")
@@ -110,7 +113,11 @@ def generate_book_markdown(
     full_md = "".join(md_lines)
 
     md_path = keyword_dir / f"{keyword_slug}_{timestamp}.md"
-    md_path.write_text(full_md, encoding="utf-8")
+    try:
+        md_path.write_text(full_md, encoding="utf-8")
+    except OSError as e:
+        logger.error(f"Failed to write markdown to {md_path}: {e}")
+        raise
 
     logger.info(f"Markdown generated: {md_path}")
     return md_path, full_md
