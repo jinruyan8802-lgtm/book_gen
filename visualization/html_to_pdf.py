@@ -90,7 +90,7 @@ async def _render_html_to_pdf_async(
     *,
     page_size: str = "A4",
     margin: str | dict = "1.5cm",
-    scale: float = 0.9,
+    scale: float = 0.85,
     timeout: int = 60000,
 ) -> None:
     """Use headless Playwright/Chromium to render HTML to PDF via CDP."""
@@ -102,10 +102,28 @@ async def _render_html_to_pdf_async(
         browser = await p.chromium.launch()
         page = await browser.new_page()
 
-        # Set viewport to match A4 at ~96 DPI with generous width for readability
-        await page.set_viewport_size(viewport_size={"width": 900, "height": 1200})
+        # Set viewport - use wider and taller for large Mermaid diagrams and code blocks
+        await page.set_viewport_size(viewport_size={"width": 960, "height": 1600})
 
-        await page.goto(html_url, timeout=timeout, wait_until="networkidle")
+        await page.goto(html_url, timeout=timeout, wait_until="domcontentloaded")
+
+        # Inject Google Font (Noto Color Emoji) before rendering
+        # This ensures emoji like ⭐ ❌ render correctly in PDF
+        try:
+            await page.add_style_tag(content="""
+                @import url('https://fonts.googleapis.com/css2?family=Noto+Color+Emoji&display=swap');
+                body, .chapter-content, td, th {
+                    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Noto Color Emoji', sans-serif;
+                }
+                /* Allow Mermaid diagrams to flow naturally without clipping */
+                .mermaid {
+                    overflow: visible;
+                    page-break-inside: avoid;
+                }
+            """)
+            await page.wait_for_timeout(1500)  # Wait for font and diagram rendering
+        except Exception:
+            pass
 
         # Wait for mermaid to finish rendering
         try:
@@ -116,6 +134,35 @@ async def _render_html_to_pdf_async(
             )
         except Exception:
             pass  # No mermaid blocks or timeout, continue
+
+        # Inject font and replace emoji stars with images for reliable PDF rendering
+        # This handles emoji rendering issues in headless Chrome/Chromium environments
+        await page.evaluate("""
+            () => {
+                // Replace star emoji with styled text to avoid font issues
+                const replaces = [
+                    ['⭐', '<span style="color:#f59e0b;">★</span>'],
+                    ['❌', '<span style="color:#ef4444;">✗</span>'],
+                ];
+                document.querySelectorAll('td, th').forEach(el => {
+                    let html = el.innerHTML;
+                    replaces.forEach(([emoji, replacement]) => {
+                        html = html.split(emoji).join(replacement);
+                    });
+                    el.innerHTML = html;
+                });
+            }
+        """)
+
+        # Fix code blocks for PDF: override overflow-x to prevent clipping
+        await page.evaluate("""
+            () => {
+                document.querySelectorAll('pre').forEach(el => {
+                    el.style.overflowX = 'visible';
+                    el.style.maxWidth = '100%';
+                });
+            }
+        """)
 
         # CDP print to PDF with page numbers
         margin_obj = {
@@ -148,29 +195,19 @@ def render_html_to_pdf(
     *,
     page_size: str = "A4",
     margin: str | dict = "1.5cm",
-    scale: float = 0.9,
+    scale: float = 0.85,
     timeout: int = 60000,
 ) -> None:
     """Synchronous wrapper for Playwright PDF rendering."""
     try:
-        asyncio.get_running_loop()
-        in_loop = True
-    except RuntimeError:
-        in_loop = False
-
-    if in_loop:
-        import threading
-        result_holder = [None]
-        def run():
-            asyncio.run(_render_html_to_pdf_async(
-                html_path, output_path,
-                page_size=page_size, margin=margin, scale=scale, timeout=timeout,
-            ))
-        t = threading.Thread(target=run)
-        t.start()
-        t.join()
-    else:
         asyncio.run(_render_html_to_pdf_async(
+            html_path, output_path,
+            page_size=page_size, margin=margin, scale=scale, timeout=timeout,
+        ))
+    except RuntimeError:
+        # Already in an event loop - use the running loop instead
+        loop = asyncio.get_running_loop()
+        loop.run_until_complete(_render_html_to_pdf_async(
             html_path, output_path,
             page_size=page_size, margin=margin, scale=scale, timeout=timeout,
         ))
@@ -264,7 +301,7 @@ def html_to_pdf_with_outline(
     *,
     page_size: str = "A4",
     margin: str = "1.5cm",
-    scale: float = 0.9,
+    scale: float = 0.85,
     timeout: int = 60000,
 ) -> dict[str, Any]:
     """Convert HTML to PDF with proper outline/bookmarks.

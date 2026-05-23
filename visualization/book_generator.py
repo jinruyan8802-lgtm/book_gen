@@ -228,8 +228,8 @@ def generate_book_html(
 }}
 * {{ box-sizing: border-box; margin: 0; padding: 0; }}
 body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
-        background: var(--bg); color: var(--text); line-height: 1.8; max-width: 900px; margin: 0 auto; padding: 2rem; }}
-.book-header {{ text-align: center; padding: 3rem 0; border-bottom: 2px solid var(--border); margin-bottom: 2rem; }}
+        background: var(--bg); color: var(--text); line-height: 1.8; max-width: 820px; margin: 0 auto; padding: 1.5rem; }}
+.book-header {{ text-align: center; padding: 2rem 0; border-bottom: 2px solid var(--border); margin-bottom: 1.5rem; }}
 .book-header h1 {{ font-size: 2.5rem; margin-bottom: 1rem; }}
 .book-header .meta {{ color: var(--text-muted); }}
 .toc {{ background: var(--surface); border: 1px solid var(--border); border-radius: 8px; padding: 1.5rem; margin-bottom: 2rem; }}
@@ -243,7 +243,7 @@ body {{ font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 .chapter-content {{ font-size: 1rem; }}
 .chapter-content h3 {{ font-size: 1.25rem; margin: 1.5rem 0 1rem; }}
 .chapter-content p {{ margin-bottom: 1rem; }}
-.chapter-content pre {{ background: #fffbe6; color: #333; padding: 1rem; border-radius: 4px; overflow-x: auto; margin: 1rem 0; border: 1px solid #ffe58f; }}
+.chapter-content pre {{ background: #fffbe6; color: #333; padding: 1rem; border-radius: 4px; overflow-x: auto; margin: 1rem 0; border: 1px solid #ffe58f; word-break: break-all; white-space: pre-wrap; }}
 .chapter-content code {{ font-family: 'Fira Code', monospace; }}
 .chapter-content table {{ width: 100%; border-collapse: collapse; margin: 1rem 0; }}
 .chapter-content th, .chapter-content td {{ border: 1px solid var(--border); padding: 0.75rem; text-align: left; }}
