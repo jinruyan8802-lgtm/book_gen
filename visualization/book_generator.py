@@ -215,7 +215,7 @@ def generate_book_pdf(
 
     Args:
         outline: List of chapter outlines with 'chapter' and 'section' keys.
-        chapters: Dict mapping chapter file_stem -> raw markdown content.
+        chapters: Dict mapping chapter title -> raw markdown content.
         output_dir: Base output directory.
         keyword: Keyword for directory naming.
 
