@@ -138,6 +138,28 @@ def markdown_to_pdf(
     Returns:
         Path to the generated PDF file.
     """
+    import concurrent.futures
+
+    # Check if we're in an asyncio event loop — if so, run in thread to avoid
+    # "Playwright Sync API inside asyncio loop" error from md2pdf's sync playwright
+    try:
+        import asyncio
+        asyncio.get_running_loop()
+        # We're in async context — run in thread pool
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(_markdown_to_pdf_impl, full_md, output_dir, keyword)
+            return future.result()
+    except RuntimeError:
+        # No running event loop — call directly
+        return _markdown_to_pdf_impl(full_md, output_dir, keyword)
+
+
+def _markdown_to_pdf_impl(
+    full_md: str,
+    output_dir: Path,
+    keyword: str = "book"
+) -> Path:
+    """Synchronous implementation of markdown-to-PDF conversion."""
     from md2pdf.converter import convert_markdown_to_pdf
 
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
