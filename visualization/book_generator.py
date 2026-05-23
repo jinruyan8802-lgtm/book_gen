@@ -57,6 +57,65 @@ class MermaidHTMLRenderer(HTMLRenderer):
 _markdown = Markdown(renderer=MermaidHTMLRenderer(), plugins=[table_plugin, math_plugin])
 
 
+def generate_book_markdown(
+    outline: list[dict],
+    chapters: dict[str, str],
+    output_dir: Path,
+    keyword: str = "book"
+) -> tuple[Path, str]:
+    """Generate merged Markdown book from chapters.
+
+    Args:
+        outline: List of chapter outlines with 'chapter' and 'section' keys.
+        chapters: Dict mapping chapter title -> raw markdown content.
+        output_dir: Base output directory.
+        keyword: Book title keyword.
+
+    Returns:
+        Tuple of (Path to saved .md file, full markdown string).
+    """
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    keyword_slug = keyword.replace("/", "_").replace(" ", "_")
+    keyword_dir = output_dir / keyword_slug
+    keyword_dir.mkdir(parents=True, exist_ok=True)
+
+    # Build full book markdown
+    md_lines = [f"# {keyword}\n\n"]
+    md_lines.append("## 目录\n")
+    for ch in outline:
+        title = ch.get("chapter", "")
+        section = ch.get("section", "")
+        md_lines.append(f"- {section} {title}")
+    md_lines.append("\n---\n\n")
+
+    # Add preface
+    md_lines.append("## 前言\n\n")
+    md_lines.append(f"本书围绕 **{keyword}** 这一技术主题，系统性地介绍了相关概念、核心组件、关键技术和应用场景。\n\n")
+    md_lines.append("本书的内容基于知识图谱构建，覆盖了该领域的完整知识体系。\n\n")
+    md_lines.append("---\n\n")
+
+    # Add chapters
+    for ch in outline:
+        title = ch.get("chapter", "")
+        raw_content = chapters.get(title, "内容待生成...")
+        md_lines.append(f"## {title}\n\n")
+        md_lines.append(raw_content)
+        md_lines.append("\n\n---\n\n")
+
+    # Add summary
+    md_lines.append("## 总结\n\n")
+    md_lines.append(f"本书介绍了 {keyword} 的完整知识体系，包括基础概念、核心组件、关键技术和应用场景。\n\n")
+    md_lines.append("通过学习本书内容，读者可以建立起对该技术领域的系统性认知。\n")
+
+    full_md = "".join(md_lines)
+
+    md_path = keyword_dir / f"{keyword_slug}_{timestamp}.md"
+    md_path.write_text(full_md, encoding="utf-8")
+
+    logger.info(f"Markdown generated: {md_path}")
+    return md_path, full_md
+
+
 def generate_book_pdf(
     outline: list[dict],
     chapters: dict[str, str],
