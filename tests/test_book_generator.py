@@ -60,3 +60,19 @@ def test_markdown_to_pdf_returns_path():
     assert pdf_path.exists()
     assert pdf_path.suffix == ".pdf"
     assert pdf_path.stat().st_size > 1000
+
+
+def test_generate_book_pdf_still_works():
+    """Verify refactored generate_book_pdf still produces valid PDF."""
+    from visualization.book_generator import generate_book_pdf
+
+    outline = [{"chapter": "第一章", "section": "第1章"}]
+    chapters = {"第一章": "章节内容。"}
+    output_dir = Path(tempfile.mkdtemp())
+    keyword = "测试"
+
+    pdf_path = generate_book_pdf(outline, chapters, output_dir, keyword)
+
+    assert pdf_path.exists()
+    assert pdf_path.suffix == ".pdf"
+    assert pdf_path.stat().st_size > 1000
