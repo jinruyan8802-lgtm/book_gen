@@ -1,10 +1,17 @@
 """LLM client for OpenAI-compatible endpoints."""
 import asyncio
+from datetime import datetime, timezone
 from typing import Any
 import os
 
 from openai import AsyncOpenAI
 from exceptions import LLMAnalysisError
+
+
+def _current_time_suffix() -> str:
+    """Return current time string for LLM awareness."""
+    now = datetime.now(timezone.utc)
+    return f"\n\n[系统提示] 当前时间是 {now.year}年{now.month}月{now.day}日，UTC时间。所有关于'最近'、'当前'、'如今'的描述应以这个时间为准，请确保信息不过时。"
 
 
 class LocalLLM:
@@ -31,8 +38,11 @@ class LocalLLM:
     async def complete(self, prompt: str, system: str | None = None, **kwargs) -> str:
         """Send a completion request and return the response text."""
         messages = []
+        time_suffix = _current_time_suffix()
         if system:
-            messages.append({"role": "system", "content": system})
+            messages.append({"role": "system", "content": system + time_suffix})
+        else:
+            messages.append({"role": "system", "content": time_suffix})
         messages.append({"role": "user", "content": prompt})
 
         try:
@@ -52,6 +62,11 @@ class LocalLLM:
         try:
             # Strip first, then extract JSON from markdown code blocks
             text = text.strip()
+            # Strip <thinking>...</thinking> tags if present
+            if text.startswith("<thinking>"):
+                end_tag = text.find("</thinking>")
+                if end_tag != -1:
+                    text = text[end_tag + 10:].strip()
             if text.startswith("```json"):
                 text = text[7:]
             elif text.startswith("```"):

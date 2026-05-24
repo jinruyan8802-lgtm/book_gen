@@ -1,5 +1,6 @@
 """Write chapters node."""
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 from llm.client import LocalLLM
@@ -21,8 +22,7 @@ SYSTEM_PROMPT = """你是一个专业的技术书籍作者。根据给定的章�
 5. 适当使用Mermaid图表说明架构
 6. 章节之间保持连贯性
 
-输出Markdown格式。"""
-
+[重要] 当前书籍撰写日期为 {current_year}年，所有关于"最近"、"当前"、"最新"等描述以此时间为基准，请确保内容反映最新发展趋势，不要包含过时的信息。"""
 
 USER_PROMPT = """章节标题: {chapter_title}
 章节编号: {section}
@@ -77,7 +77,9 @@ async def _write_single_chapter(
         node_details=node_details
     )
 
-    content = await llm.complete(prompt, system=SYSTEM_PROMPT)
+    # Build system prompt with current year
+    system = SYSTEM_PROMPT.format(current_year=datetime.now(timezone.utc).year)
+    content = await llm.complete(prompt, system=system)
     return chapter_title, content
 
 

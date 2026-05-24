@@ -9,7 +9,7 @@ from pipeline.state import ExpansionState
 from config import config
 
 
-SYSTEM_PROMPT = """你是一个技术知识图谱专家。从搜索结果中提取技术话题之间的关系，构建知识图谱。
+SYSTEM_PROMPT_TEMPLATE = """你是一个技术知识图谱专家。从搜索结果中提取技术话题之间的关系，构建知识图谱。
 
 对于每个发现的话题，你需要：
 1. 确定其类别（基础概念/核心组件/关键技术/应用场景/发展历史/最新发展）
@@ -23,19 +23,21 @@ SYSTEM_PROMPT = """你是一个技术知识图谱专家。从搜索结果中提�
 - alternative_to: A是B的替代方案（A和B解决类似问题）
 - implements: A实现了B（A是B的具体实现）
 
+[重要] 历史事件中的"年份"是指事件发生的真实年份。"latest"列表中应填写当前时间（{current_year}年）仍然活跃的最新发展趋势相关话题，不要填写已过时的话题。
+
 输出JSON格式：
-{
+{{
   "nodes": [
-    {"name": "话题名", "category": "类别", "description": "简述", "layer": 0-3}
+    {{"name": "话题名", "category": "类别", "description": "简述", "layer": 0-3}}
   ],
   "edges": [
-    {"source": "话题A", "target": "话题B", "rel_type": "关系类型", "confidence": 0.0-1.0, "reason": "为什么有关系"}
+    {{"source": "话题A", "target": "话题B", "rel_type": "关系类型", "confidence": 0.0-1.0, "reason": "为什么有关系"}}
   ],
   "history": [
-    {"year": "年份", "event": "事件", "description": "描述"}
+    {{"year": "年份", "event": "事件", "description": "描述"}}
   ],
   "latest": ["最新发展趋势相关的话题名"]
-}"""
+}}"""
 
 
 USER_PROMPT = """技术关键词: {keyword}
@@ -57,8 +59,10 @@ async def node_build_graph(state: ExpansionState, llm: LocalLLM) -> dict[str, An
 
     prompt = USER_PROMPT.format(keyword=state.keyword, search_results=search_str)
 
+    system = SYSTEM_PROMPT_TEMPLATE.format(current_year=datetime.now(timezone.utc).year)
+
     try:
-        result = await llm.complete_json(prompt, system=SYSTEM_PROMPT)
+        result = await llm.complete_json(prompt, system=system)
 
         # Build nodes
         nodes = []
