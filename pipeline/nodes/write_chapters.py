@@ -15,14 +15,16 @@ logger = logging.getLogger(__name__)
 SYSTEM_PROMPT = """你是一个专业的技术书籍作者。根据给定的章节大纲和知识图谱，撰写详细的技术书籍章节内容。
 
 要求：
-1. 直接撰写章节内容，不要询问额外信息
-2. 如果章节信息不完整，根据章节标题和主题自行推断并撰写完整内容
+1. 直接撰写章节内容，绝对不要询问额外信息或要求用户提供更多细节
+2. 如果章节信息不完整，根据章节标题和主题自行推断并撰写完整内容——这是你的核心能力，不要推卸
 3. 内容深入浅出，包含原理、实践和代码示例
 4. 使用中文写作
 5. 适当使用Mermaid图表说明架构
 6. 章节之间保持连贯性
 
-[重要] 当前书籍撰写日期为 {current_year}年，所有关于"最近"、"当前"、"最新"等描述以此时间为基准，请确保内容反映最新发展趋势，不要包含过时的信息。"""
+[重要] 当前书籍撰写日期为 {current_year}年，所有关于"最近"、"当前"、"最新"等描述以此时间为基准，请确保内容反映最新发展趋势，不要包含过时的信息。
+
+[强制] 无论节点详情是否完整，都必须完成章节撰写。如果节点信息不足，基于章节标题和概述自行推断技术内容。绝对不要输出"请提供更多信息"类的回复。"""
 
 USER_PROMPT = """章节标题: {chapter_title}
 章节编号: {section}
@@ -58,15 +60,34 @@ async def _write_single_chapter(
         if matched:
             matched_node_names.append(matched)
 
-    # Get node descriptions for context
+    # Get node descriptions AND edges for matched nodes
+    matched_node_set = set(matched_node_names)
     node_contexts = []
     for node in kg.nodes:
         if node.name in matched_node_names:
             desc = node.description if node.description else "（无描述）"
-            node_contexts.append(f"## {node.name}\n{desc}")
+            context = f"## {node.name}\n{desc}"
+
+            # Include edges connecting this node to other matched nodes
+            related_lines = []
+            for edge in kg.edges:
+                if edge.source == node.name and edge.target in matched_node_set:
+                    rel_type = edge.relationship_type.value if hasattr(edge.relationship_type, 'value') else edge.relationship_type
+                    related_lines.append(f"  - [{edge.relationship_type}] → {edge.target}")
+                elif edge.target == node.name and edge.source in matched_node_set:
+                    rel_type = edge.relationship_type.value if hasattr(edge.relationship_type, 'value') else edge.relationship_type
+                    related_lines.append(f"  - [{edge.relationship_type}] ← {edge.source}")
+
+            if related_lines:
+                context += "\n相关关系:\n" + "\n".join(related_lines)
+            node_contexts.append(context)
 
     nodes_str = ", ".join(matched_node_names) if matched_node_names else "（无相关节点）"
     node_details = "\n\n".join(node_contexts) if node_contexts else "（无节点详情）"
+
+    # Fallback: if no nodes matched but we have chapter title/summary, still attempt
+    if not node_contexts and summary:
+        node_details = f"（无匹配节点，根据章节标题自行推断）章节主题：{chapter_title}，概述：{summary}"
 
     prompt = USER_PROMPT.format(
         chapter_title=chapter_title,
