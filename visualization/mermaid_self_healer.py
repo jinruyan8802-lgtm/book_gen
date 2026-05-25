@@ -71,6 +71,16 @@ window.__mermaidReady = true;
     return True, None
 
 
+def _validate_single_block_with_timeout(block: MermaidBlock, timeout: int = 30000) -> tuple[bool, str | None]:
+    """Wrapper that catches TimeoutError from page.set_content() and returns validation failure."""
+    try:
+        return _validate_single_block(block, timeout)
+    except Exception as e:
+        if "Timeout" in type(e).__name__ or "timeout" in str(e).lower():
+            return False, f"Page.set_content timeout after {timeout}ms (CDN unreachable or slow)"
+        return False, str(e)
+
+
 class MermaidSelfHealer:
     def __init__(self):
         self.llm = LocalLLM()
@@ -99,7 +109,7 @@ class MermaidSelfHealer:
 
     def heal_block(self, block: MermaidBlock, max_retries: int = 2) -> tuple[str, bool, str | None]:
         """Validate block; if error, loop up to max_retries with LLM fixes. Return (fixed_mermaid, healed, error_msg)."""
-        ok, error_message = _validate_single_block(block)
+        ok, error_message = _validate_single_block_with_timeout(block)
         if ok:
             print(f"Block {block.index}: OK")
             return (block.raw_mermaid, True, None)
@@ -111,7 +121,7 @@ class MermaidSelfHealer:
             if fixed is None:
                 continue
             temp_block = MermaidBlock(block.index, block.html_id, fixed, block.line)
-            ok, error_message = _validate_single_block(temp_block)
+            ok, error_message = _validate_single_block_with_timeout(temp_block)
             if ok:
                 print(f"Block {block.index}: 尝试修复... 成功")
                 return (fixed, True, None)

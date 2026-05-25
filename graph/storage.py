@@ -9,7 +9,7 @@ from exceptions import GraphNotFoundError
 
 def _safe_keyword_dir(keyword: str) -> str:
     """Convert keyword to a safe directory name."""
-    return keyword.replace("/", "_").replace("\\", "_")
+    return keyword.replace(" ", "_").replace("/", "_").replace("\\", "_")
 
 
 class GraphStore:
