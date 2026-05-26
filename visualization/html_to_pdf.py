@@ -105,7 +105,7 @@ async def _render_html_to_pdf_async(
         # Set viewport - use wider and taller for large Mermaid diagrams and code blocks
         await page.set_viewport_size(viewport_size={"width": 960, "height": 1600})
 
-        await page.goto(html_url, timeout=timeout, wait_until="domcontentloaded")
+        await page.goto(html_url, timeout=timeout, wait_until="networkidle")
 
         # Inject Google Font (Noto Color Emoji) before rendering
         # This ensures emoji like ⭐ ❌ render correctly in PDF
@@ -121,19 +121,20 @@ async def _render_html_to_pdf_async(
                     page-break-inside: avoid;
                 }
             """)
-            await page.wait_for_timeout(1500)  # Wait for font and diagram rendering
+            await page.wait_for_timeout(1000)  # Wait for font to load
         except Exception:
             pass
 
-        # Wait for mermaid to finish rendering
+        # Wait for mermaid to finish rendering — check that each .mermaid div
+        # contains an SVG (mermaid replaces the div content with rendered SVG)
         try:
             await page.wait_for_function(
-                "document.querySelectorAll('.mermaid').length === 0 || "
-                "Array.from(document.querySelectorAll('.mermaid')).every(m => m.innerHTML.trim() !== '')",
-                timeout=15000,
+                "Array.from(document.querySelectorAll('.mermaid')).every(m => m.querySelector('svg'))",
+                timeout=20000,
             )
-        except Exception:
-            pass  # No mermaid blocks or timeout, continue
+        except Exception as e:
+            # Log but don't fail — mermaid blocks that can't render still leave a div
+            print(f"Warning: mermaid render timeout: {e}")
 
         # Inject font and replace emoji stars with images for reliable PDF rendering
         # This handles emoji rendering issues in headless Chrome/Chromium environments
