@@ -2,6 +2,10 @@
 from dataclasses import dataclass, field
 import os
 
+from dotenv import load_dotenv
+
+load_dotenv()
+
 
 @dataclass
 class Config:

@@ -732,20 +732,19 @@ const path = require('path');
 
 // --- Ensure dependencies are available ---
 function ensureDeps() {
-  const deps = { marked: false, playwright: false };
+  const deps = { marked: false, playwright: false, 'pdf-lib': false };
   try { require.resolve('marked'); deps.marked = true; } catch {}
   try { require.resolve('playwright'); deps.playwright = true; } catch {}
+  try { require.resolve('pdf-lib'); deps['pdf-lib'] = true; } catch {}
 
-  if (!deps.marked || !deps.playwright) {
-    console.log('Installing dependencies...');
-    const pkgs = [];
-    if (!deps.marked) pkgs.push('marked');
-    if (!deps.playwright) pkgs.push('playwright');
+  const missing = Object.keys(deps).filter(k => !deps[k]);
+  if (missing.length > 0) {
+    console.log('Installing dependencies:', missing.join(', '));
     const { execSync } = require('child_process');
-    execSync(`npm install --no-save ${pkgs.join(' ')}`, { stdio: 'inherit' });
+    execSync(`npm install --no-save ${missing.join(' ')}`, { stdio: 'inherit' });
     if (!deps.playwright) {
       console.log('Installing Playwright browsers...');
-      execSync('npx playwright install --with-deps chromium', { stdio: 'inherit' });
+      execSync('npx playwright install chromium', { stdio: 'inherit' });
     }
   }
 }
@@ -828,8 +827,8 @@ function extractHeadings(markdown) {
   return headings;
 }
 
-// --- Render HTML to PDF via Playwright ---
-async function htmlToPdf(htmlPath, outputPath) {
+// --- Render HTML to PDF via Playwright and add outlines ---
+async function htmlToPdf(htmlPath, outputPath, headings) {
   const { chromium } = require('playwright');
   const browser = await chromium.launch();
   const page = await browser.newPage();
@@ -857,6 +856,24 @@ async function htmlToPdf(htmlPath, outputPath) {
     });
   });
 
+  // Get heading Y positions BEFORE generating PDF
+  const pageHeightPx = 1600; // viewport height
+  const headingPositions = await page.evaluate((headingTexts) => {
+    const results = [];
+    const allHeadings = document.querySelectorAll('h2, h3, h4');
+    for (const el of allHeadings) {
+      const text = el.textContent.trim();
+      // Prefer exact match, then longest substring match to avoid ambiguous short matches
+      const candidates = headingTexts.filter(t => text.includes(t) || t.includes(text));
+      const match = candidates.sort((a, b) => b.length - a.length)[0];
+      if (match) {
+        const rect = el.getBoundingClientRect();
+        results.push({ text: match, y: rect.top + window.scrollY, level: parseInt(el.tagName[1]) });
+      }
+    }
+    return results;
+  }, headings.filter(h => h.level >= 2).map(h => h.text));
+
   const footerTemplate = `
     <div style="font-size: 10px; width: 100%; text-align: center; color: #666;">
         Page <span class="pageNumber"></span> of <span class="totalPages"></span>
@@ -873,6 +890,113 @@ async function htmlToPdf(htmlPath, outputPath) {
   });
 
   await browser.close();
+
+  // Calculate page numbers and add outlines
+  const headWithPages = headingPositions.map(pos => {
+    // Exact match by text AND level to avoid duplicates
+    const h = headings.find(h => h.text === pos.text && h.level === pos.level);
+    return h ? { ...h, page: Math.floor(pos.y / pageHeightPx) } : null;
+  }).filter(Boolean);
+
+  if (headWithPages.length > 0) {
+    await addPdfOutlines(outputPath, headWithPages);
+  }
+}
+
+// --- Add PDF bookmarks/outlines using pdf-lib low-level API ---
+async function addPdfOutlines(pdfPath, headings) {
+  if (headings.length === 0) return;
+
+  const { PDFDocument, PDFName, PDFHexString, PDFNumber, PDFArray } = require('pdf-lib');
+  const pdfBytes = fs.readFileSync(pdfPath);
+  const pdfDoc = await PDFDocument.load(pdfBytes);
+  const ctx = pdfDoc.context;
+  const pageCount = pdfDoc.getPageCount();
+
+  // Convert string to UTF-16BE hex for PDF Unicode support
+  function textToUtf16BE(str) {
+    let hex = 'FEFF'; // BOM
+    for (let i = 0; i < str.length; i++) {
+      const code = str.charCodeAt(i);
+      hex += code.toString(16).padStart(4, '0');
+    }
+    return hex;
+  }
+
+  // Only include ## and ### headings as bookmarks (skip # book title)
+  const bookmarkHeadings = headings.filter(h => h.level >= 2);
+  if (bookmarkHeadings.length === 0) return;
+
+  // Create outline root dictionary
+  const outlineRoot = ctx.obj({
+    'Type': PDFName.of('Outlines'),
+    'Count': PDFNumber.of(bookmarkHeadings.length),
+  });
+  const outlineRootRef = ctx.register(outlineRoot);
+
+  // Build outline tree with proper parent-child hierarchy
+  // Stack tracks: { ref, entry, level, childCount } for each ancestor
+  const stack = [{ ref: outlineRootRef, entry: outlineRoot, level: 1, childCount: 0 }];
+
+  for (const h of bookmarkHeadings) {
+    const pageNum = Math.min(h.page, pageCount - 1);
+    const pageRef = pdfDoc.getPage(pageNum).ref;
+
+    // Pop stack until we find a parent at a lower level
+    while (stack.length > 1 && stack[stack.length - 1].level >= h.level) {
+      stack.pop();
+    }
+    const parentFrame = stack[stack.length - 1];
+
+    // Create entry with correct parent
+    const entry = ctx.obj({
+      'Title': PDFHexString.of(textToUtf16BE(h.text)),
+      'Parent': parentFrame.ref,
+      'Dest': ctx.obj([pageRef, PDFName.of('Fit')]),
+    });
+    const entryRef = ctx.register(entry);
+
+    // Update parent's First/Last pointers
+    if (!parentFrame.entry.get(PDFName.of('First'))) {
+      parentFrame.entry.set(PDFName.of('First'), entryRef);
+    }
+    parentFrame.entry.set(PDFName.of('Last'), entryRef);
+    parentFrame.childCount++;
+
+    // Push onto stack (this entry may become a parent for deeper levels)
+    stack.push({ ref: entryRef, entry, level: h.level, childCount: 0 });
+  }
+
+  // Link siblings using Prev/Next by traversing the tree
+  function linkSiblings(parentRef, parentEntry) {
+    const first = parentEntry.get(PDFName.of('First'));
+    if (!first) return;
+    let current = first;
+    const siblings = [];
+    while (current) {
+      const e = ctx.lookup(current);
+      siblings.push({ ref: current, entry: e });
+      const next = e.get(PDFName.of('Next'));
+      if (!next) break;
+      current = next;
+    }
+    for (let i = 0; i < siblings.length; i++) {
+      if (i > 0) siblings[i].entry.set(PDFName.of('Prev'), siblings[i - 1].ref);
+      if (i < siblings.length - 1) siblings[i].entry.set(PDFName.of('Next'), siblings[i + 1].ref);
+    }
+    // Recurse into children
+    for (const s of siblings) {
+      linkSiblings(s.ref, s.entry);
+    }
+  }
+  linkSiblings(outlineRootRef, outlineRoot);
+
+  // Attach outline to catalog
+  pdfDoc.catalog.set(PDFName.of('Outlines'), outlineRootRef);
+
+  const modifiedBytes = await pdfDoc.save();
+  fs.writeFileSync(pdfPath, modifiedBytes);
+  console.log(`PDF outlines added: ${bookmarkHeadings.length} bookmarks (hierarchical)`);
 }
 
 // --- Main ---
@@ -900,12 +1024,10 @@ async function main() {
   fs.writeFileSync(htmlOut, html, 'utf-8');
   console.log(`HTML written: ${htmlOut}`);
 
-  // Render PDF
-  await htmlToPdf(htmlOut, outputPath);
-  console.log(`PDF written: ${outputPath}`);
-
-  // Log heading hierarchy
+  // Render PDF and add outlines
   const headings = extractHeadings(md);
+  await htmlToPdf(htmlOut, outputPath, headings);
+  console.log(`PDF written: ${outputPath}`);
   console.log(`Headings found: ${headings.length}`);
   headings.forEach(h => console.log(`${'  '.repeat(h.level - 1)}${h.text}`));
 }

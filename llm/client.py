@@ -57,16 +57,15 @@ class LocalLLM:
 
     async def complete_json(self, prompt: str, system: str | None = None, **kwargs) -> dict[str, Any]:
         """Send a completion request and parse JSON response."""
+        import re
+        kwargs.setdefault("max_tokens", 4096)
         text = await self.complete(prompt, system, **kwargs)
         import json
         try:
-            # Strip first, then extract JSON from markdown code blocks
             text = text.strip()
-            # Strip <thinking>...</thinking> tags if present
-            if text.startswith("<thinking>"):
-                end_tag = text.find("</thinking>")
-                if end_tag != -1:
-                    text = text[end_tag + 10:].strip()
+            # Strip <think>...</think> tags (handles nested/multiple tags)
+            text = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL).strip()
+            # Strip markdown code blocks
             if text.startswith("```json"):
                 text = text[7:]
             elif text.startswith("```"):
@@ -76,4 +75,11 @@ class LocalLLM:
             text = text.strip()
             return json.loads(text)
         except json.JSONDecodeError as e:
+            # Try to extract JSON object/array from anywhere in the response
+            try:
+                match = re.search(r'(\{[\s\S]*\}|\[[\s\S]*\])', text)
+                if match:
+                    return json.loads(match.group(1))
+            except (json.JSONDecodeError, AttributeError):
+                pass
             raise LLMAnalysisError(f"Failed to parse JSON: {e}\nResponse: {text[:500]}") from e
