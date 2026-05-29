@@ -18,7 +18,7 @@ class LocalLLM:
     """Async LLM client for LM Studio / Ollama / vLLM."""
 
     def __init__(self, base_url: str | None = None, api_key: str | None = None,
-                 model: str | None = None, timeout: int = 120):
+                 model: str | None = None, timeout: int = 300):
         self.base_url = base_url or os.getenv("LLM_BASE_URL", "http://127.0.0.1:1234/v1")
         self.api_key = api_key or os.getenv("LLM_API_KEY", "not-needed")
         self.model = model or os.getenv("LLM_MODEL", "local-model")
@@ -37,6 +37,7 @@ class LocalLLM:
 
     async def complete(self, prompt: str, system: str | None = None, **kwargs) -> str:
         """Send a completion request and return the response text."""
+        kwargs.setdefault("max_tokens", 8192)
         messages = []
         time_suffix = _current_time_suffix()
         if system:

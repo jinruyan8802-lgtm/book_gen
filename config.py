@@ -15,7 +15,7 @@ class Config:
     LLM_BASE_URL: str = field(default_factory=lambda: os.getenv("LLM_BASE_URL", "http://127.0.0.1:1234/v1"))
     LLM_API_KEY: str = field(default_factory=lambda: os.getenv("LLM_API_KEY", "not-needed"))
     LLM_MODEL: str = field(default_factory=lambda: os.getenv("LLM_MODEL", "local-model"))
-    LLM_TIMEOUT: int = 120
+    LLM_TIMEOUT: int = 300
 
     # Search settings
     SEARCH_MAX_RESULTS: int = 5

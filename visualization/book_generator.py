@@ -13,9 +13,20 @@ from config import config
 logger = logging.getLogger(__name__)
 
 
+def _strip_thinking_tags(text: str) -> str:
+    """Strip LLM <think>...</think> tags, but preserve them inside code blocks."""
+    import re
+    parts = re.split(r'(```[^\n]*\n.*?```)', text, flags=re.DOTALL)
+    for i in range(0, len(parts), 2):  # only process non-code-block parts
+        parts[i] = re.sub(r"<think>.*?</think>", "", parts[i], flags=re.DOTALL)
+    return "".join(parts)
+
+
 def _preprocess_markdown(text: str, chapter_title: str = "") -> str:
     """Preprocess markdown to handle HTML artifacts from LLM."""
     import re
+
+    text = _strip_thinking_tags(text)
 
     # Replace <br> with proper markdown line break (two spaces + newline)
     text = text.replace("<br>", "  \n")
@@ -110,7 +121,7 @@ def generate_book_markdown(
     md_lines.append(f"本书介绍了 {keyword} 的完整知识体系，包括基础概念、核心组件、关键技术和应用场景。\n\n")
     md_lines.append("通过学习本书内容，读者可以建立起对该技术领域的系统性认知。\n")
 
-    full_md = "".join(md_lines)
+    full_md = _strip_thinking_tags("".join(md_lines))
 
     md_path = keyword_dir / f"{keyword_slug}_{timestamp}.md"
     try:
